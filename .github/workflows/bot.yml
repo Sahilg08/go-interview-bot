@@ -1,0 +1,44 @@
+name: telegram-bot
+
+on:
+  schedule:
+    - cron: "*/10 * * * *" # every 10 min (GitHub may delay scheduled runs by a few minutes)
+  workflow_dispatch: {} # "Run workflow" button for testing
+
+permissions:
+  contents: write # to commit progress (data/state.json)
+
+concurrency:
+  group: telegram-bot # never run two copies at once
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false # no external dependencies
+
+      - name: Run bot once
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          ALLOWED_CHAT_IDS: ${{ secrets.ALLOWED_CHAT_IDS }}
+          DAILY_COUNT: "7"
+          DAILY_TIME: "09:00"
+          BOT_TZ: Asia/Kolkata
+          DATA_DIR: data
+        run: go run . -once
+
+      - name: Save progress
+        run: |
+          git config user.name "go-interview-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/state.json 2>/dev/null || exit 0
+          git diff --cached --quiet && exit 0
+          git commit -m "bot: save progress"
+          git push
