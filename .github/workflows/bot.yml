@@ -4,6 +4,9 @@ on:
   schedule:
     - cron: "*/10 * * * *" # every 10 min (GitHub may delay scheduled runs by a few minutes)
   workflow_dispatch: {} # "Run workflow" button for testing
+  push:
+    branches: [main]
+    paths-ignore: ["data/**"] # code/question changes start a run; progress commits don't
 
 permissions:
   contents: write # to commit progress (data/state.json)
@@ -15,7 +18,7 @@ concurrency:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
 
@@ -32,7 +35,7 @@ jobs:
           DAILY_TIME: "09:00"
           BOT_TZ: Asia/Kolkata
           DATA_DIR: data
-        run: go run . -once
+        run: go run . -once -listen 8m # answers live for ~8 min per run
 
       - name: Save progress
         run: |

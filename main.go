@@ -41,6 +41,7 @@ type Bot struct {
 
 func main() {
 	once := flag.Bool("once", false, "process pending messages + send due daily sets, then exit (for GitHub Actions / cron)")
+	listen := flag.Duration("listen", 0, "with -once: keep answering messages live for this long before exiting (e.g. 8m)")
 	flag.Parse()
 	loadDotEnv(".env")
 	cfg, err := loadConfig()
@@ -66,7 +67,7 @@ func main() {
 		log.Println("setMyCommands:", err) // usually a bad token
 	}
 	if b.once {
-		if err := b.runOnce(ctx); err != nil {
+		if err := b.runOnce(ctx, *listen); err != nil {
 			log.Fatal(err)
 		}
 		return
@@ -195,16 +196,32 @@ func (b *Bot) pollLoop(ctx context.Context) {
 
 // runOnce drains all pending updates, sends any due daily sets, persists the
 // update offset, and returns. Designed to be run every few minutes by a scheduler.
-func (b *Bot) runOnce(ctx context.Context) error {
+func (b *Bot) runOnce(ctx context.Context, listen time.Duration) error {
+	deadline := time.Now().Add(listen)
 	offset := b.store.Offset
 	handled := 0
-	for {
-		ups, err := b.tg.GetUpdates(ctx, offset, 0)
+	b.runDue(ctx)
+	for ctx.Err() == nil {
+		wait := int(time.Until(deadline).Seconds())
+		if wait > 50 {
+			wait = 50
+		}
+		if wait < 0 {
+			wait = 0
+		}
+		ups, err := b.tg.GetUpdates(ctx, offset, wait)
 		if err != nil {
+			if ctx.Err() != nil {
+				break
+			}
 			return fmt.Errorf("getUpdates: %w", err)
 		}
 		if len(ups) == 0 {
-			break
+			if wait == 0 {
+				break // drained and past the listen window
+			}
+			b.runDue(ctx)
+			continue
 		}
 		for _, u := range ups {
 			offset = u.UpdateID + 1

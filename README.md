@@ -30,9 +30,10 @@ Every day it sends **5 to 10 new questions** (7 by default). Each question has a
 ## 2. Run it
 
 ### On GitHub Actions (no laptop needed, free for public repos)
-This repo includes `.github/workflows/bot.yml`, which runs the bot **every 10 minutes** in
-`-once` mode: it answers any commands you sent, sends the daily set when it's due, then
-saves progress to `data/state.json` (committed back to the repo).
+This repo includes `.github/workflows/bot.yml`, which starts the bot **every 10 minutes**.
+Each run answers commands **live for about 8 minutes** (`-once -listen 8m`), sends the daily set
+when it's due, then saves progress to `data/state.json` (committed back to the repo). Pushing
+code or question changes also starts a run.
 
 1. Repo **Settings → Secrets and variables → Actions → New repository secret**
    - Name `BOT_TOKEN`, value = the token from BotFather

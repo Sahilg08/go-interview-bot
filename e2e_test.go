@@ -170,7 +170,7 @@ func TestRunOnceMode(t *testing.T) {
 	more.UpdateID = 101
 	ft.pending = []Update{start, more}
 
-	if err := b.runOnce(context.Background()); err != nil {
+	if err := b.runOnce(context.Background(), 0); err != nil {
 		t.Fatal(err)
 	}
 	if b.store.Offset != 102 {
@@ -192,7 +192,7 @@ func TestRunOnceMode(t *testing.T) {
 	}
 	// Second run: nothing new to process, nothing re-sent.
 	before := len(ft.texts())
-	if err := b.runOnce(context.Background()); err != nil {
+	if err := b.runOnce(context.Background(), 0); err != nil {
 		t.Fatal(err)
 	}
 	if len(ft.texts()) != before {
