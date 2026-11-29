@@ -19,6 +19,9 @@ type UserState struct {
 	Paused     bool              `json:"paused"`
 	LastDaily  string            `json:"last_daily"` // YYYY-MM-DD of last daily set
 	Today      []string          `json:"today"`      // question IDs in the latest daily set
+	Queue      []string          `json:"queue"`      // questions waiting for "next"
+	DayDone    int               `json:"day_done"`   // questions sent from today's queue
+	Current    string            `json:"current"`    // last question sent
 	Seen       map[string]string `json:"seen"`       // id -> date first sent
 	Known      map[string]bool   `json:"known"`      // marked "Knew it"
 	Revise     map[string]bool   `json:"revise"`     // marked "Revise later"

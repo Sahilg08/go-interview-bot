@@ -121,6 +121,14 @@ func (t *TG) Send(ctx context.Context, chatID int64, html string, kb *InlineKeyb
 	return &m, err
 }
 
+// SendMarkup sends with any reply_markup (e.g. a reply keyboard).
+func (t *TG) SendMarkup(ctx context.Context, chatID int64, html string, markup any) error {
+	return t.call(ctx, "sendMessage", map[string]any{
+		"chat_id": chatID, "text": html, "parse_mode": "HTML",
+		"disable_web_page_preview": true, "reply_markup": markup,
+	}, nil)
+}
+
 func (t *TG) Edit(ctx context.Context, chatID, msgID int64, html string, kb *InlineKeyboard) error {
 	p := map[string]any{
 		"chat_id":                  chatID,

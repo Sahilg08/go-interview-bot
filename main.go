@@ -78,8 +78,9 @@ func main() {
 }
 
 var commandList = []BotCommand{
-	{"today", "Today's questions"},
-	{"more", "Get 5 extra new questions now"},
+	{"next", "Next question"},
+	{"today", "Today's questions (current one)"},
+	{"more", "Add 5 extra questions to today"},
 	{"topics", "All topics + study notes"},
 	{"learn", "Notes for a module, e.g. /learn 5"},
 	{"search", "Find questions, e.g. /search rate limiter"},
@@ -269,8 +270,15 @@ func (b *Bot) handleMessage(ctx context.Context, m *Message) {
 	}
 	text := strings.TrimSpace(m.Text)
 	if !strings.HasPrefix(text, "/") {
-		b.send(ctx, chatID, "Send /today for today's questions or /help to see all commands.", nil)
-		return
+		switch strings.ToLower(strings.Trim(text, " ➡️.!")) {
+		case "next", "n", "nxt", "next question", "more", "aage", "agla":
+			text = "/next"
+		case "📊 progress", "progress":
+			text = "/progress"
+		default:
+			b.send(ctx, chatID, "Say <b>next</b> (or tap ➡️ Next) for the next question, or /help to see all commands.", nil)
+			return
+		}
 	}
 	fields := strings.Fields(text)
 	cmd := strings.ToLower(strings.SplitN(fields[0], "@", 2)[0]) // strip @BotName
@@ -299,6 +307,8 @@ func (b *Bot) handleMessage(ctx context.Context, m *Message) {
 		b.send(ctx, chatID, helpText(), nil)
 	case "/myid":
 		b.send(ctx, chatID, fmt.Sprintf("Your chat ID: <code>%d</code>\nPut it in ALLOWED_CHAT_IDS in .env to make the bot private.", chatID), nil)
+	case "/next":
+		b.cmdNext(ctx, chatID)
 	case "/today":
 		b.cmdToday(ctx, chatID)
 	case "/more":
@@ -368,21 +378,22 @@ func (b *Bot) cmdStart(ctx context.Context, chatID int64, name string) {
 	if name == "" {
 		name = "there"
 	}
-	b.send(ctx, chatID, fmt.Sprintf(
+	if err := b.tg.SendMarkup(ctx, chatID, fmt.Sprintf(
 		"👋 Hi %s! I'm your <b>Go interview coach</b> for SDE2 prep.\n\n"+
-			"📚 %d questions across %d modules, from basics to advanced (runtime internals, concurrency patterns, system design in Go).\n\n"+
-			"Every day I'll send new questions. Try to answer in your head (or out loud, like a real interview), then reveal the answer.\n\n"+
-			"Here's your first set 👇",
-		html.EscapeString(name), len(b.bank.All), len(b.bank.Modules)), nil)
+			"📚 %d questions across %d modules, from basics to advanced (runtime internals, concurrency patterns, implement-it-in-Go, tricky outputs).\n\n"+
+			"Every day I prepare a set of questions and send them <b>one at a time</b>. Answer in your head (or out loud, like a real interview), reveal the answer, then say <b>next</b> or tap ➡️ <b>Next</b>.",
+		html.EscapeString(name), len(b.bank.All), len(b.bank.Modules)), replyKB); err != nil {
+		log.Printf("send welcome to %d: %v", chatID, err)
+	}
 	if b.once {
-		b.send(ctx, chatID, "⏱ I check for new messages every few minutes, so replies to commands can take a little while. Answers to questions reveal instantly: just tap the blurred text.", nil)
+		b.send(ctx, chatID, "⏱ I'm hosted on a schedule, so a reply can occasionally take a few minutes. Answers reveal instantly: just tap the blurred text.", nil)
 	}
 	b.cmdToday(ctx, chatID)
 }
 
 func helpText() string {
 	var sb strings.Builder
-	sb.WriteString("<b>How it works</b>\nNew questions arrive daily at your set time. Reveal the answer (tap 👀 or the blurred text), then mark ✅ <i>Knew it</i> or 🔁 <i>Revise later</i>.\n\n<b>Commands</b>\n")
+	sb.WriteString("<b>How it works</b>\nA new set is prepared daily at your set time and sent <b>one question at a time</b>. Reveal the answer (tap 👀 or the blurred text), mark ✅ <i>Knew it</i> or 🔁 <i>Revise later</i>, then say <b>next</b> or tap ➡️ Next.\n\n<b>Commands</b>\n")
 	for _, c := range commandList {
 		fmt.Fprintf(&sb, "/%s: %s\n", c.Command, html.EscapeString(c.Description))
 	}
@@ -390,55 +401,98 @@ func helpText() string {
 	return sb.String()
 }
 
-// cmdToday sends today's set, creating it if it hasn't been sent yet.
+// cmdToday creates today's set if needed and shows the current question.
 func (b *Bot) cmdToday(ctx context.Context, chatID int64) {
-	var ids []string
-	created := false
+	var (
+		created bool
+		n       int
+		cur     string
+		idx     int
+		total   int
+	)
 	_ = b.store.With(func() error {
 		u := b.store.Users[chatID]
-		if u.LastDaily != b.today() || len(u.Today) == 0 {
-			ids = b.createDailyLocked(u)
+		if u.LastDaily != b.today() {
+			n = b.createDailyLocked(u)
 			created = true
-		} else {
-			ids = u.Today
 		}
+		cur, idx, total = u.Current, u.DayDone, u.DayDone+len(u.Queue)
 		return nil
 	})
-	b.deliverSet(ctx, chatID, ids, created)
-}
-
-// createDailyLocked picks the day's questions and records them. Caller holds the store lock.
-func (b *Bot) createDailyLocked(u *UserState) []string {
-	today := b.today()
-	ids := pickNew(b.bank, u, u.DailyCount, map[string]bool{})
-	for _, id := range ids {
-		if _, ok := u.Seen[id]; !ok {
-			u.Seen[id] = today
-		}
-	}
-	u.Today, u.LastDaily = ids, today
-	return ids
-}
-
-func (b *Bot) deliverSet(ctx context.Context, chatID int64, ids []string, fresh bool) {
-	if len(ids) == 0 {
-		b.send(ctx, chatID, "🎉 You've gone through the entire bank and marked everything as known. Amazing! Use /reset to start again or /quiz for random practice.", nil)
+	if created {
+		b.announce(ctx, chatID, n)
+		b.cmdNext(ctx, chatID)
 		return
 	}
-	first := b.bank.ByID[ids[0]]
-	title := "📅 <b>Today's questions</b>"
-	if !fresh {
-		title = "📅 <b>Today's questions</b> (resent)"
+	if q := b.bank.ByID[cur]; q != nil && idx > 0 {
+		b.send(ctx, chatID, fmt.Sprintf("📅 You're on question <b>%d of %d</b> today. Here it is again 👇", idx, total), nil)
+		b.sendQuestion(ctx, chatID, q, idx, total)
+		return
 	}
-	b.send(ctx, chatID, fmt.Sprintf("%s · %d questions · starting at <i>M%d %s</i>",
-		title, len(ids), first.Module, html.EscapeString(b.bank.Module(first.Module).Title)), nil)
-	for i, id := range ids {
-		if q := b.bank.ByID[id]; q != nil {
-			b.sendQuestion(ctx, chatID, q, i+1, len(ids))
-			time.Sleep(150 * time.Millisecond) // stay well under Telegram rate limits
+	b.cmdNext(ctx, chatID)
+}
+
+func (b *Bot) announce(ctx context.Context, chatID int64, n int) {
+	if n == 0 {
+		return
+	}
+	b.send(ctx, chatID, fmt.Sprintf("📅 <b>Today's %d questions are ready.</b> I'll send them one at a time. Say <b>next</b> or tap ➡️ <b>Next</b> when you're ready for the next one.", n), nil)
+}
+
+// createDailyLocked queues the day's questions (new ones + up to 2 revision items).
+// Questions are marked seen only when actually sent. Caller holds the store lock.
+func (b *Bot) createDailyLocked(u *UserState) int {
+	ids := pickNew(b.bank, u, u.DailyCount, map[string]bool{})
+	ex := map[string]bool{}
+	for _, id := range ids {
+		ex[id] = true
+	}
+	rev := pickRevision(b.bank, u, 2, ex)
+	u.Today = ids
+	u.Queue = append(append([]string{}, ids...), rev...)
+	u.DayDone, u.Current, u.LastDaily = 0, "", b.today()
+	return len(u.Queue)
+}
+
+// cmdNext sends the next queued question, or a summary when the day's set is done.
+func (b *Bot) cmdNext(ctx context.Context, chatID int64) {
+	var (
+		q          *Question
+		idx, total int
+		revision   bool
+	)
+	_ = b.store.With(func() error {
+		u := b.store.Users[chatID]
+		for len(u.Queue) > 0 && q == nil {
+			id := u.Queue[0]
+			u.Queue = u.Queue[1:]
+			q = b.bank.ByID[id]
 		}
+		if q == nil {
+			return nil
+		}
+		_, seen := u.Seen[q.ID]
+		revision = seen && u.Revise[q.ID]
+		if !seen {
+			u.Seen[q.ID] = b.today()
+		}
+		u.DayDone++
+		u.Current = q.ID
+		idx, total = u.DayDone, u.DayDone+len(u.Queue)
+		return nil
+	})
+	if q == nil {
+		kb := &InlineKeyboard{InlineKeyboard: [][]InlineButton{
+			{{Text: "➕ 5 more questions", CallbackData: "more"}},
+			{{Text: "🔁 Revise", CallbackData: "revise"}, {Text: "📊 Progress", CallbackData: "progress"}},
+		}}
+		b.send(ctx, chatID, "🎉 <b>Done for today!</b> Great work. New questions arrive tomorrow.\nWant to keep going? Get more questions, revise the ones you marked, or read notes with /topics.", kb)
+		return
 	}
-	b.send(ctx, chatID, "💡 Want to go deeper? /learn shows the study notes for any module. /more gives you extra questions.", nil)
+	if revision {
+		b.send(ctx, chatID, "🔁 <i>Revision question (you marked it Revise later)</i>", nil)
+	}
+	b.sendQuestion(ctx, chatID, q, idx, total)
 }
 
 func (b *Bot) sendQuestion(ctx context.Context, chatID int64, q *Question, idx, total int) {
@@ -452,37 +506,36 @@ func (b *Bot) sendQuestion(ctx context.Context, chatID int64, q *Question, idx, 
 		}
 		return
 	}
-	kb := &InlineKeyboard{InlineKeyboard: [][]InlineButton{{
-		{Text: "👀 Show answer", CallbackData: fmt.Sprintf("ans:%s:%d:%d", q.ID, idx, total)},
-	}}}
+	kb := &InlineKeyboard{InlineKeyboard: [][]InlineButton{
+		{{Text: "👀 Show answer", CallbackData: fmt.Sprintf("ans:%s:%d:%d", q.ID, idx, total)}},
+		{nextBtn},
+	}}
 	b.send(ctx, chatID, b.bank.questionHTML(q, idx, total), kb)
 }
 
+// cmdMore adds n new questions to the end of today's queue and sends the next one.
 func (b *Bot) cmdMore(ctx context.Context, chatID int64, n int) {
-	var ids []string
+	var added int
 	_ = b.store.With(func() error {
 		u := b.store.Users[chatID]
+		if u.LastDaily != b.today() {
+			b.createDailyLocked(u)
+		}
 		ex := map[string]bool{}
-		for _, id := range u.Today {
+		for _, id := range u.Queue {
 			ex[id] = true
 		}
-		ids = pickNew(b.bank, u, n, ex)
-		for _, id := range ids {
-			if _, ok := u.Seen[id]; !ok {
-				u.Seen[id] = b.today()
-			}
-		}
+		ids := pickNew(b.bank, u, n, ex)
+		u.Queue = append(u.Queue, ids...)
+		added = len(ids)
 		return nil
 	})
-	if len(ids) == 0 {
+	if added == 0 {
 		b.send(ctx, chatID, "Nothing new left. Try /quiz or /revise.", nil)
 		return
 	}
-	b.send(ctx, chatID, fmt.Sprintf("➕ <b>%d extra questions</b>", len(ids)), nil)
-	for i, id := range ids {
-		b.sendQuestion(ctx, chatID, b.bank.ByID[id], i+1, len(ids))
-		time.Sleep(150 * time.Millisecond)
-	}
+	b.send(ctx, chatID, fmt.Sprintf("➕ Added <b>%d</b> questions to today.", added), nil)
+	b.cmdNext(ctx, chatID)
 }
 
 func (b *Bot) cmdTopics(ctx context.Context, chatID int64) {
@@ -548,20 +601,29 @@ func (b *Bot) cmdSearch(ctx context.Context, chatID int64, query string) {
 	b.send(ctx, chatID, sb.String(), &InlineKeyboard{InlineKeyboard: rows})
 }
 
+// cmdRevise puts up to 5 "revise later" questions at the front of the queue.
 func (b *Bot) cmdRevise(ctx context.Context, chatID int64) {
-	var ids []string
-	b.store.mu.Lock()
-	ids = pickRevision(b.bank, b.store.Users[chatID], 5, map[string]bool{})
-	b.store.mu.Unlock()
-	if len(ids) == 0 {
+	var n int
+	_ = b.store.With(func() error {
+		u := b.store.Users[chatID]
+		if u.LastDaily != b.today() {
+			b.createDailyLocked(u)
+		}
+		ex := map[string]bool{}
+		for _, id := range u.Queue {
+			ex[id] = true
+		}
+		ids := pickRevision(b.bank, u, 5, ex)
+		u.Queue = append(ids, u.Queue...)
+		n = len(ids)
+		return nil
+	})
+	if n == 0 {
 		b.send(ctx, chatID, "🔁 Your revision list is empty. Tap <i>Revise later</i> on any answer to add it here.", nil)
 		return
 	}
-	b.send(ctx, chatID, fmt.Sprintf("🔁 <b>Revision</b> · %d questions", len(ids)), nil)
-	for i, id := range ids {
-		b.sendQuestion(ctx, chatID, b.bank.ByID[id], i+1, len(ids))
-		time.Sleep(150 * time.Millisecond)
-	}
+	b.send(ctx, chatID, fmt.Sprintf("🔁 <b>%d revision questions</b> coming up, one at a time.", n), nil)
+	b.cmdNext(ctx, chatID)
 }
 
 func (b *Bot) cmdProgress(ctx context.Context, chatID int64) {
@@ -665,8 +727,16 @@ func (b *Bot) handleCallback(ctx context.Context, cq *CallbackQuery) {
 		}
 		_ = b.tg.call(ctx, "editMessageReplyMarkup", map[string]any{
 			"chat_id": chatID, "message_id": msgID,
-			"reply_markup": InlineKeyboard{InlineKeyboard: [][]InlineButton{}},
+			"reply_markup": nextKB(),
 		}, nil)
+	case "next":
+		b.cmdNext(ctx, chatID)
+	case "more":
+		b.cmdMore(ctx, chatID, 5)
+	case "revise":
+		b.cmdRevise(ctx, chatID)
+	case "progress":
+		b.cmdProgress(ctx, chatID)
 	case "learn":
 		n, _ := strconv.Atoi(parts[len(parts)-1])
 		b.cmdLearn(ctx, chatID, n)
@@ -685,6 +755,7 @@ func (b *Bot) handleCallback(ctx context.Context, cq *CallbackQuery) {
 				u := b.store.Users[chatID]
 				u.Seen, u.Known, u.Revise = map[string]string{}, map[string]bool{}, map[string]bool{}
 				u.Today, u.LastDaily, u.Streak = nil, "", 0
+				u.Queue, u.DayDone, u.Current = nil, 0, ""
 				return nil
 			})
 			_ = b.tg.Edit(ctx, chatID, msgID, "♻️ Progress reset. Send /today to start from Module 1.", nil)
@@ -742,8 +813,7 @@ func (b *Bot) runDue(ctx context.Context) {
 	today := now.Format("2006-01-02")
 	type job struct {
 		chatID int64
-		ids    []string
-		rev    []string
+		n      int
 		streak int
 	}
 	var jobs []job
@@ -756,12 +826,7 @@ func (b *Bot) runDue(ctx context.Context) {
 			if now.Before(due) {
 				continue
 			}
-			ids := b.createDailyLocked(u)
-			ex := map[string]bool{}
-			for _, id := range ids {
-				ex[id] = true
-			}
-			jobs = append(jobs, job{u.ChatID, ids, pickRevision(b.bank, u, 2, ex), u.Streak})
+			jobs = append(jobs, job{u.ChatID, b.createDailyLocked(u), u.Streak})
 		}
 		return nil
 	})
@@ -776,12 +841,7 @@ func (b *Bot) runDue(ctx context.Context) {
 			greet += fmt.Sprintf(" 🔥 %d-day streak, keep it going!", j.streak)
 		}
 		b.send(ctx, j.chatID, greet, nil)
-		b.deliverSet(ctx, j.chatID, j.ids, true)
-		if len(j.rev) > 0 {
-			b.send(ctx, j.chatID, "🔁 <b>Bonus revision</b> (from your Revise-later list)", nil)
-			for _, id := range j.rev {
-				b.sendQuestion(ctx, j.chatID, b.bank.ByID[id], 0, 0)
-			}
-		}
+		b.announce(ctx, j.chatID, j.n)
+		b.cmdNext(ctx, j.chatID)
 	}
 }

@@ -77,11 +77,24 @@ func answerKB(id string) *InlineKeyboard {
 	}}}
 }
 
+var nextBtn = InlineButton{Text: "➡️ Next question", CallbackData: "next"}
+
 func gradeKB(id string) *InlineKeyboard {
-	return &InlineKeyboard{InlineKeyboard: [][]InlineButton{{
-		{Text: "✅ Knew it", CallbackData: "ok:" + id},
-		{Text: "🔁 Revise later", CallbackData: "rev:" + id},
-	}}}
+	return &InlineKeyboard{InlineKeyboard: [][]InlineButton{
+		{{Text: "✅ Knew it", CallbackData: "ok:" + id}, {Text: "🔁 Revise later", CallbackData: "rev:" + id}},
+		{nextBtn},
+	}}
+}
+
+func nextKB() *InlineKeyboard {
+	return &InlineKeyboard{InlineKeyboard: [][]InlineButton{{nextBtn}}}
+}
+
+// replyKB is the persistent keyboard under the text box, so "Next" is one tap.
+var replyKB = map[string]any{
+	"keyboard":        [][]map[string]string{{{"text": "➡️ Next"}, {"text": "📊 Progress"}}},
+	"resize_keyboard": true,
+	"is_persistent":   true,
 }
 
 // chunkMD splits mini-markdown source into pieces under `limit` bytes,

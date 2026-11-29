@@ -44,4 +44,5 @@ jobs:
           git add data/state.json 2>/dev/null || exit 0
           git diff --cached --quiet && exit 0
           git commit -m "bot: save progress"
+          git pull --rebase origin main # in case code was pushed meanwhile
           git push
