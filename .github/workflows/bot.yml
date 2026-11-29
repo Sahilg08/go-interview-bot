@@ -30,7 +30,7 @@ jobs:
       - name: Run bot once
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
-          ALLOWED_CHAT_IDS: ${{ secrets.ALLOWED_CHAT_IDS }}
+          ALLOWED_CHAT_IDS: "9195938812" # only this Telegram chat can use the bot (comma-separate to add more)
           DAILY_COUNT: "7"
           DAILY_TIME: "09:00"
           BOT_TZ: Asia/Kolkata
