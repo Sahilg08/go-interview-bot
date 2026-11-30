@@ -1,0 +1,27 @@
+{
+  // Cloudflare Worker config for the Go Interview Coach Telegram bot.
+  "name": "go-interview-bot",
+  "main": "src/index.js",
+  "compatibility_date": "2025-09-01",
+  "workers_dev": true,
+
+  // Progress storage. No id needed: Wrangler creates the KV namespace on first deploy
+  // (automatic provisioning). To use an existing namespace, add "id": "<namespace id>".
+  "kv_namespaces": [
+    { "binding": "STATE" }
+  ],
+
+  // Check every 15 minutes whether today's set is due.
+  "triggers": { "crons": ["*/15 * * * *"] },
+
+  "vars": {
+    "DAILY_COUNT": "7",
+    "DAILY_TIME": "09:00",
+    "BOT_TZ": "Asia/Kolkata",
+    "ONE_AT_A_TIME": "true",
+    "ALLOWED_CHAT_IDS": "9195938812"
+  },
+
+  "observability": { "enabled": true }
+  // BOT_TOKEN is a secret: set it in the dashboard (Settings → Variables and Secrets)
+}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/xml"
+	"os"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -118,5 +119,22 @@ func TestMdEscapes(t *testing.T) {
 	want := "a &lt; b &amp;&amp; <code>x&lt;y</code> <b>bold</b>\n<pre><code class=\"language-go\">if a &lt; b {}</code></pre>"
 	if got != want {
 		t.Fatalf("got  %q\nwant %q", got, want)
+	}
+}
+
+// The Cloudflare Worker ships a pre-rendered copy of the bank; fail if it's stale.
+func TestWorkerBankInSync(t *testing.T) {
+	b, err := LoadBank()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := exportWorker(b, t.TempDir(), dir); err != nil {
+		t.Fatal(err)
+	}
+	want, _ := os.ReadFile(dir + "/bank.json")
+	got, err := os.ReadFile("worker/src/bank.json")
+	if err != nil || string(got) != string(want) {
+		t.Fatal("worker/src/bank.json is out of date: run `go run . -export-worker worker/src`")
 	}
 }

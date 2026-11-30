@@ -42,9 +42,21 @@ type Bot struct {
 
 func main() {
 	once := flag.Bool("once", false, "process pending messages + send due daily sets, then exit (for GitHub Actions / cron)")
+	exportDir := flag.String("export-worker", "", "write bank.json + seed.json for the Cloudflare Worker into this dir, then exit")
 	listen := flag.Duration("listen", 0, "with -once: keep answering messages live for this long before exiting (e.g. 8m)")
 	flag.Parse()
 	loadDotEnv(".env")
+	if *exportDir != "" {
+		bank, err := LoadBank()
+		if err != nil {
+			log.Fatal(err)
+		}
+		if err := exportWorker(bank, env("DATA_DIR", "data"), *exportDir); err != nil {
+			log.Fatal(err)
+		}
+		log.Printf("exported %d questions to %s", len(bank.All), *exportDir)
+		return
+	}
 	cfg, err := loadConfig()
 	if err != nil {
 		log.Fatal(err)
@@ -217,6 +229,10 @@ func (b *Bot) runOnce(ctx context.Context, listen time.Duration) error {
 		if err != nil {
 			if ctx.Err() != nil {
 				break
+			}
+			if strings.Contains(err.Error(), "webhook is active") {
+				log.Println("a webhook is set (bot moved to Cloudflare Workers): nothing to do here")
+				return nil
 			}
 			return fmt.Errorf("getUpdates: %w", err)
 		}

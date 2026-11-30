@@ -30,6 +30,21 @@ answer and an **🎯 Interview angle**.
 
 ## 2. Run it
 
+### On Cloudflare Workers (recommended: instant replies, free)
+The `worker/` folder is a JavaScript port of the bot that runs on Cloudflare's free Workers plan.
+Telegram delivers every message to it instantly through a webhook, so ➡️ Next, buttons and commands
+respond within about a second. A cron trigger sends the daily set.
+
+1. Cloudflare dashboard → **Workers & Pages → Create → Import a repository** → pick this repo.
+   Set **Root directory** to `worker` and keep the default deploy command (`npx wrangler deploy`).
+   Progress storage (KV) is created automatically on the first deploy.
+2. The Worker → **Settings → Variables and Secrets → Add** → type **Secret**, name `BOT_TOKEN`.
+3. Open `https://go-interview-bot.<your-subdomain>.workers.dev/setup` once. It connects Telegram to the Worker.
+4. Send `/start` to the bot.
+
+Questions are exported from the Go version: after editing `content/*.md`, run
+`go run . -export-worker worker/src` and push. Worker tests: `cd worker && npm test`.
+
 ### On GitHub Actions (no laptop needed, free for public repos)
 This repo includes `.github/workflows/bot.yml`, which starts the bot **every 10 minutes**.
 Each run answers commands **live for about 8 minutes** (`-once -listen 8m`), sends the daily set
