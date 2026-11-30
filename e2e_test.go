@@ -86,6 +86,8 @@ func msg(text string) Update {
 
 func TestEndToEndFlow(t *testing.T) {
 	b, ft := newTestBot(t)
+	b.cfg.OneByOne, showNext = true, true
+	defer func() { showNext = false }()
 	ctx := context.Background()
 
 	b.handleUpdate(ctx, msg("/start"))
@@ -207,7 +209,7 @@ func TestRunOnceMode(t *testing.T) {
 	b.once = true
 	start := msg("/start")
 	start.UpdateID = 100
-	more := msg("next")
+	more := msg("/more 3")
 	more.UpdateID = 101
 	ft.pending = []Update{start, more}
 
@@ -228,8 +230,13 @@ func TestRunOnceMode(t *testing.T) {
 			}
 		}
 	}
-	if qs != 2 { // first question + one "next"
-		t.Fatalf("want 2 spoiler questions, got %d", qs)
+	if qs != 10 { // whole daily set (7) + /more 3, all sent at once
+		t.Fatalf("want 10 spoiler questions, got %d", qs)
+	}
+	for _, txt := range ft.texts() {
+		if strings.Contains(txt, "Next") && strings.Contains(txt, "tap") && strings.Contains(txt, "one at a time") {
+			t.Fatalf("batch mode should not mention one-at-a-time: %s", txt)
+		}
 	}
 	// Second run: nothing new to process, nothing re-sent.
 	before := len(ft.texts())

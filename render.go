@@ -79,14 +79,23 @@ func answerKB(id string) *InlineKeyboard {
 
 var nextBtn = InlineButton{Text: "➡️ Next question", CallbackData: "next"}
 
+// showNext is set at startup: Next buttons only make sense in one-by-one mode.
+var showNext = false
+
 func gradeKB(id string) *InlineKeyboard {
-	return &InlineKeyboard{InlineKeyboard: [][]InlineButton{
+	rows := [][]InlineButton{
 		{{Text: "✅ Knew it", CallbackData: "ok:" + id}, {Text: "🔁 Revise later", CallbackData: "rev:" + id}},
-		{nextBtn},
-	}}
+	}
+	if showNext {
+		rows = append(rows, []InlineButton{nextBtn})
+	}
+	return &InlineKeyboard{InlineKeyboard: rows}
 }
 
 func nextKB() *InlineKeyboard {
+	if !showNext {
+		return &InlineKeyboard{InlineKeyboard: [][]InlineButton{}}
+	}
 	return &InlineKeyboard{InlineKeyboard: [][]InlineButton{{nextBtn}}}
 }
 

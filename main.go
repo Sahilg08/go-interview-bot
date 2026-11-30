@@ -29,6 +29,7 @@ type Config struct {
 	DailyCount int
 	Hour, Min  int
 	Allowed    map[int64]bool // empty = anyone
+	OneByOne   bool           // send one question per "next" instead of the whole set
 }
 
 type Bot struct {
@@ -56,6 +57,7 @@ func main() {
 	if err != nil {
 		log.Fatal("state: ", err)
 	}
+	showNext = cfg.OneByOne
 	b := &Bot{once: *once, cfg: cfg, tg: NewTG(cfg.Token), bank: bank, store: store}
 	log.Printf("loaded %d modules, %d questions; daily %d at %02d:%02d %s",
 		len(bank.Modules), len(bank.All), cfg.DailyCount, cfg.Hour, cfg.Min, cfg.Loc)
@@ -144,6 +146,7 @@ func loadConfig() (Config, error) {
 	if err != nil {
 		return c, fmt.Errorf("DAILY_TIME: %w", err)
 	}
+	c.OneByOne = strings.EqualFold(env("ONE_AT_A_TIME", "false"), "true")
 	for _, s := range strings.Split(os.Getenv("ALLOWED_CHAT_IDS"), ",") {
 		if s = strings.TrimSpace(s); s != "" {
 			id, err := strconv.ParseInt(s, 10, 64)
@@ -381,8 +384,8 @@ func (b *Bot) cmdStart(ctx context.Context, chatID int64, name string) {
 	if err := b.tg.SendMarkup(ctx, chatID, fmt.Sprintf(
 		"👋 Hi %s! I'm your <b>Go interview coach</b> for SDE2 prep.\n\n"+
 			"📚 %d questions across %d modules, from basics to advanced (runtime internals, concurrency patterns, implement-it-in-Go, tricky outputs).\n\n"+
-			"Every day I prepare a set of questions and send them <b>one at a time</b>. Answer in your head (or out loud, like a real interview), reveal the answer, then say <b>next</b> or tap ➡️ <b>Next</b>.",
-		html.EscapeString(name), len(b.bank.All), len(b.bank.Modules)), replyKB); err != nil {
+			"Every day I send a fresh set of questions. Answer each in your head (or out loud, like a real interview), then reveal the answer.",
+		html.EscapeString(name), len(b.bank.All), len(b.bank.Modules)), welcomeKB(b.cfg.OneByOne)); err != nil {
 		log.Printf("send welcome to %d: %v", chatID, err)
 	}
 	if b.once {
@@ -391,9 +394,16 @@ func (b *Bot) cmdStart(ctx context.Context, chatID int64, name string) {
 	b.cmdToday(ctx, chatID)
 }
 
+func welcomeKB(oneByOne bool) any {
+	if oneByOne {
+		return replyKB
+	}
+	return map[string]any{"remove_keyboard": true} // clears the old Next keyboard
+}
+
 func helpText() string {
 	var sb strings.Builder
-	sb.WriteString("<b>How it works</b>\nA new set is prepared daily at your set time and sent <b>one question at a time</b>. Reveal the answer (tap 👀 or the blurred text), mark ✅ <i>Knew it</i> or 🔁 <i>Revise later</i>, then say <b>next</b> or tap ➡️ Next.\n\n<b>Commands</b>\n")
+	sb.WriteString("<b>How it works</b>\nA new set arrives daily at your set time. Reveal each answer (tap 👀 or the blurred text), then mark ✅ <i>Knew it</i> or 🔁 <i>Revise later</i>.\n\n<b>Commands</b>\n")
 	for _, c := range commandList {
 		fmt.Fprintf(&sb, "/%s: %s\n", c.Command, html.EscapeString(c.Description))
 	}
@@ -421,7 +431,7 @@ func (b *Bot) cmdToday(ctx context.Context, chatID int64) {
 	})
 	if created {
 		b.announce(ctx, chatID, n)
-		b.cmdNext(ctx, chatID)
+		b.deliver(ctx, chatID)
 		return
 	}
 	if q := b.bank.ByID[cur]; q != nil && idx > 0 {
@@ -436,7 +446,11 @@ func (b *Bot) announce(ctx context.Context, chatID int64, n int) {
 	if n == 0 {
 		return
 	}
-	b.send(ctx, chatID, fmt.Sprintf("📅 <b>Today's %d questions are ready.</b> I'll send them one at a time. Say <b>next</b> or tap ➡️ <b>Next</b> when you're ready for the next one.", n), nil)
+	if b.cfg.OneByOne {
+		b.send(ctx, chatID, fmt.Sprintf("📅 <b>Today's %d questions are ready.</b> I'll send them one at a time. Say <b>next</b> or tap ➡️ <b>Next</b> when you're ready for the next one.", n), nil)
+		return
+	}
+	b.send(ctx, chatID, fmt.Sprintf("📅 <b>Today's %d questions</b> 👇 Tap the blurred text under each one to reveal its answer.", n), nil)
 }
 
 // createDailyLocked queues the day's questions (new ones + up to 2 revision items).
@@ -452,6 +466,28 @@ func (b *Bot) createDailyLocked(u *UserState) int {
 	u.Queue = append(append([]string{}, ids...), rev...)
 	u.DayDone, u.Current, u.LastDaily = 0, "", b.today()
 	return len(u.Queue)
+}
+
+// deliver sends the next question (one-by-one mode) or everything queued (default).
+func (b *Bot) deliver(ctx context.Context, chatID int64) {
+	if b.cfg.OneByOne {
+		b.cmdNext(ctx, chatID)
+		return
+	}
+	for i := 0; i < 30; i++ { // safety cap
+		var empty bool
+		b.store.mu.Lock()
+		empty = len(b.store.Users[chatID].Queue) == 0
+		b.store.mu.Unlock()
+		if empty && i > 0 {
+			break
+		}
+		b.cmdNext(ctx, chatID) // sends a question, or the "done" message when the queue is empty
+		if empty {
+			break
+		}
+		time.Sleep(150 * time.Millisecond) // stay under Telegram rate limits
+	}
 }
 
 // cmdNext sends the next queued question, or a summary when the day's set is done.
@@ -486,7 +522,11 @@ func (b *Bot) cmdNext(ctx context.Context, chatID int64) {
 			{{Text: "➕ 5 more questions", CallbackData: "more"}},
 			{{Text: "🔁 Revise", CallbackData: "revise"}, {Text: "📊 Progress", CallbackData: "progress"}},
 		}}
-		b.send(ctx, chatID, "🎉 <b>Done for today!</b> Great work. New questions arrive tomorrow.\nWant to keep going? Get more questions, revise the ones you marked, or read notes with /topics.", kb)
+		msg := "🎉 <b>Done for today!</b> Great work. New questions arrive tomorrow.\nWant to keep going? Get more questions, revise the ones you marked, or read notes with /topics."
+		if !b.cfg.OneByOne {
+			msg = "✅ <b>That's today's set.</b> Mark each one ✅ or 🔁 as you go.\nWant more? Tap below, or read study notes with /topics."
+		}
+		b.send(ctx, chatID, msg, kb)
 		return
 	}
 	if revision {
@@ -506,10 +546,11 @@ func (b *Bot) sendQuestion(ctx context.Context, chatID int64, q *Question, idx, 
 		}
 		return
 	}
-	kb := &InlineKeyboard{InlineKeyboard: [][]InlineButton{
-		{{Text: "👀 Show answer", CallbackData: fmt.Sprintf("ans:%s:%d:%d", q.ID, idx, total)}},
-		{nextBtn},
-	}}
+	rows := [][]InlineButton{{{Text: "👀 Show answer", CallbackData: fmt.Sprintf("ans:%s:%d:%d", q.ID, idx, total)}}}
+	if showNext {
+		rows = append(rows, []InlineButton{nextBtn})
+	}
+	kb := &InlineKeyboard{InlineKeyboard: rows}
 	b.send(ctx, chatID, b.bank.questionHTML(q, idx, total), kb)
 }
 
@@ -535,7 +576,7 @@ func (b *Bot) cmdMore(ctx context.Context, chatID int64, n int) {
 		return
 	}
 	b.send(ctx, chatID, fmt.Sprintf("➕ Added <b>%d</b> questions to today.", added), nil)
-	b.cmdNext(ctx, chatID)
+	b.deliver(ctx, chatID)
 }
 
 func (b *Bot) cmdTopics(ctx context.Context, chatID int64) {
@@ -622,8 +663,8 @@ func (b *Bot) cmdRevise(ctx context.Context, chatID int64) {
 		b.send(ctx, chatID, "🔁 Your revision list is empty. Tap <i>Revise later</i> on any answer to add it here.", nil)
 		return
 	}
-	b.send(ctx, chatID, fmt.Sprintf("🔁 <b>%d revision questions</b> coming up, one at a time.", n), nil)
-	b.cmdNext(ctx, chatID)
+	b.send(ctx, chatID, fmt.Sprintf("🔁 <b>%d revision questions</b> coming up.", n), nil)
+	b.deliver(ctx, chatID)
 }
 
 func (b *Bot) cmdProgress(ctx context.Context, chatID int64) {
@@ -817,8 +858,13 @@ func (b *Bot) runDue(ctx context.Context) {
 		streak int
 	}
 	var jobs []job
+	var flush []int64
 	_ = b.store.With(func() error {
 		for _, u := range b.store.Users {
+			if !b.cfg.OneByOne && u.LastDaily == today && len(u.Queue) > 0 && b.allowed(u.ChatID) {
+				flush = append(flush, u.ChatID) // leftovers from one-by-one mode: send them now
+				continue
+			}
 			if u.Paused || u.LastDaily == today || !b.allowed(u.ChatID) {
 				continue
 			}
@@ -830,6 +876,10 @@ func (b *Bot) runDue(ctx context.Context) {
 		}
 		return nil
 	})
+	for _, id := range flush {
+		b.send(ctx, id, "📦 Here are the rest of today's questions, all at once 👇", nil)
+		b.deliver(ctx, id)
+	}
 	for _, j := range jobs {
 		greet := "☀️ <b>Good morning!</b> Time for today's Go practice."
 		if h := now.Hour(); h >= 12 && h < 17 {
@@ -842,6 +892,6 @@ func (b *Bot) runDue(ctx context.Context) {
 		}
 		b.send(ctx, j.chatID, greet, nil)
 		b.announce(ctx, j.chatID, j.n)
-		b.cmdNext(ctx, j.chatID)
+		b.deliver(ctx, j.chatID)
 	}
 }

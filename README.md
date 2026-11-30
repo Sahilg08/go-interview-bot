@@ -1,8 +1,8 @@
 # Go Interview Coach: Telegram Bot
 
 A Telegram bot that teaches Go from basics to advanced for SDE2 interviews.
-Every day it prepares **5 to 10 new questions** (7 by default) and sends them **one at a time**:
-say **next** (or tap ➡️ Next) to get the following one. Each question comes with a detailed
+Every day it sends **5 to 10 new questions** (7 by default) in one go. (Set `ONE_AT_A_TIME=true`
+to get them one by one with a ➡️ Next button instead. That's only comfortable on always-on hosting.) Each question comes with a detailed
 answer and an **🎯 Interview angle**.
 
 - **235 interview questions across 12 modules**
