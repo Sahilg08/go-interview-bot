@@ -34,7 +34,7 @@ export default {
         await bot.tg.call("setWebhook", {
           url: hook,
           secret_token: await webhookSecret(env.BOT_TOKEN),
-          allowed_updates: ["message", "callback_query"],
+          allowed_updates: ["message", "callback_query", "poll_answer"],
           drop_pending_updates: false,
         });
         await bot.tg.call("setMyCommands", { commands: COMMANDS.map(([command, description]) => ({ command, description })) });

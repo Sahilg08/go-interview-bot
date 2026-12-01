@@ -42,8 +42,12 @@ respond within about a second. A cron trigger sends the daily set.
 3. Open `https://go-interview-bot.<your-subdomain>.workers.dev/setup` once. It connects Telegram to the Worker.
 4. Send `/start` to the bot.
 
-Questions are exported from the Go version: after editing `content/*.md`, run
-`go run . -export-worker worker/src` and push. Worker tests: `cd worker && npm test`.
+The Worker runs a **60-lesson Go course** (`course/lessons/*.md`, syllabus in `course/SYLLABUS.md`):
+theory cards → examples → quiz polls → interview questions → practice → cheat sheet, plus
+spaced-repetition review. After editing lessons run
+`node worker/scripts/build-course.mjs --verify` (runs every example with `go run` and checks its output).
+Interview questions are exported from the Go version: after editing `content/*.md`, run
+`go run . -export-worker worker/src`. Worker tests: `cd worker && npm test`.
 
 ### On GitHub Actions (no laptop needed, free for public repos)
 This repo includes `.github/workflows/bot.yml`, which starts the bot **every 10 minutes**.

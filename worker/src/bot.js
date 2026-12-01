@@ -1,97 +1,108 @@
-// Go Interview Coach: Cloudflare Worker version.
-// Telegram calls POST /telegram (webhook) for every message, so replies are instant.
-// A cron trigger checks every 15 minutes whether today's set is due.
-// Progress lives in Workers KV (binding STATE). Questions are pre-rendered by the
-// Go version (`go run . -export-worker worker/src`) into bank.json.
+// Go Interview Coach: Cloudflare Worker.
+// A 60-lesson Go course on Telegram: theory cards → verified examples → quiz polls →
+// interview questions → practice → cheat sheet, plus spaced-repetition review.
+// Telegram calls POST /telegram (webhook) for every update, so replies are instant.
+// A cron trigger sends the daily plan. Progress lives in Workers KV (binding STATE).
 
 import BANK from "./bank.json" with { type: "json" };
+import COURSE from "./course.json" with { type: "json" };
 import SEED from "./seed.json" with { type: "json" };
 
-// ---------- bank ----------
+// ---------- content ----------
 
 export const QUESTIONS = BANK.questions;
 export const MODULES = BANK.modules;
+export const LESSONS = COURSE.lessons;
+export const TOTAL_LESSONS = 60;
 const BY_ID = Object.fromEntries(QUESTIONS.map((q) => [q.id, q]));
 const MOD = Object.fromEntries(MODULES.map((m) => [m.n, m]));
-const PRACTICE_FROM = 10;
-const CORE = QUESTIONS.filter((q) => q.m < PRACTICE_FROM);
-const PRACTICE = (() => {
-  const mods = MODULES.filter((m) => m.n >= PRACTICE_FROM).map((m) => QUESTIONS.filter((q) => q.m === m.n));
-  const out = [];
-  for (let i = 0; ; i++) {
-    let added = false;
-    for (const qs of mods) if (i < qs.length) { out.push(qs[i]); added = true; }
-    if (!added) return out;
-  }
-})();
-
+const LESSON = Object.fromEntries(LESSONS.map((l) => [l.n, l]));
 const LEVEL = { basic: "🟢 Basic", intermediate: "🟡 Intermediate", advanced: "🔴 Advanced" };
+const PART = [[1, "A · Go essentials"], [13, "B · Interfaces & types"], [19, "C · Concurrency"],
+  [35, "D · Runtime internals"], [42, "E · Backend Go"], [54, "F · Design & idioms"], [58, "G · Interview arena"]];
+const partOf = (n) => PART.filter(([s]) => n >= s).at(-1)[1];
 
 const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const pad = (n) => String(n).padStart(2, "0");
+const bar = (n, total, w = 10) => { const f = total ? Math.floor((n * w) / total) : 0; return "█".repeat(f) + "░".repeat(w - f); };
 
-export function questionHTML(q, idx, total) {
-  const head = total > 0 ? `<b>Q${idx}/${total}</b> · ` : "";
-  return `${head}${LEVEL[q.lv] || q.lv} · <i>M${q.m} ${esc(MOD[q.m].title)}</i>\n\n${q.q}`;
+export function bankQuestionHTML(q) {
+  return `${LEVEL[q.lv] || q.lv} · <i>M${q.m} ${esc(MOD[q.m].title)}</i>\n\n${q.q}`;
 }
+const bankAnswerHTML = (q) => "\n\n━━━━━━━━━━\n<b>✅ Answer</b>\n" + q.a + (q.t ? "\n\n<b>🎯 Interview angle</b>\n" + q.t : "");
 
-export function answerHTML(q) {
-  let s = "\n\n━━━━━━━━━━\n<b>✅ Answer</b>\n" + q.a;
-  if (q.t) s += "\n\n<b>🎯 Interview angle</b>\n" + q.t;
+// Steps of a lesson, in order.
+export function lessonSteps(L) {
+  const s = [{ t: "intro" }];
+  L.cards.forEach((_, i) => s.push({ t: "card", i }));
+  L.examples.forEach((_, i) => s.push({ t: "ex", i }));
+  L.quizzes.forEach((_, i) => s.push({ t: "quiz", i }));
+  L.iqs.forEach((_, i) => s.push({ t: "iq", i }));
+  if (L.practice) s.push({ t: "practice" });
+  s.push({ t: "done" });
   return s;
 }
 
-// ---------- config ----------
+// Review items: "z:<lesson>:<quiz>" (quiz), "i:<lesson>:<iq>" (new interview q), or a bank id.
+function iqKey(L, i) { const q = L.iqs[i]; return q.ref || `i:${L.n}:${i}`; }
+function lessonKeys(L) {
+  return [...L.quizzes.map((_, i) => `z:${L.n}:${i}`), ...L.iqs.map((_, i) => iqKey(L, i))];
+}
+function iqContent(key) {
+  if (BY_ID[key]) { const q = BY_ID[key]; return { q: bankQuestionHTML(q), a: bankAnswerHTML(q) }; }
+  const [, n, i] = key.split(":");
+  const q = LESSON[n]?.iqs[i];
+  return q && { q: `🎯 <i>Lesson ${n}: ${esc(LESSON[n].title)}</i>\n\n${q.q}`, a: "\n\n━━━━━━━━━━\n<b>✅ Answer</b>\n" + q.a };
+}
+
+// ---------- config & time ----------
 
 export function config(env) {
   const [h, m] = (env.DAILY_TIME || "09:00").split(":").map(Number);
   return {
     tz: env.BOT_TZ || "Asia/Kolkata",
-    count: Number(env.DAILY_COUNT || 7),
     hour: h, minute: m,
-    oneByOne: String(env.ONE_AT_A_TIME ?? "true").toLowerCase() === "true",
+    pace: Number(env.DEFAULT_PACE || 2),
     allowed: new Set(String(env.ALLOWED_CHAT_IDS || "").split(",").map((s) => s.trim()).filter(Boolean)),
   };
 }
 
-// Local date/time in the bot's time zone.
 export function localNow(tz, now = new Date()) {
-  const parts = Object.fromEntries(
-    new Intl.DateTimeFormat("en-CA", {
-      timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit",
-      hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-    }).formatToParts(now).map((p) => [p.type, p.value]),
-  );
-  return { date: `${parts.year}-${parts.month}-${parts.day}`, hour: Number(parts.hour), minute: Number(parts.minute) };
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", {
+    timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).formatToParts(now).map((x) => [x.type, x.value]));
+  return { date: `${p.year}-${p.month}-${p.day}`, hour: Number(p.hour), minute: Number(p.minute) };
 }
-
-function yesterday(date) {
+export function addDays(date, n) {
   const d = new Date(date + "T12:00:00Z");
-  d.setUTCDate(d.getUTCDate() - 1);
+  d.setUTCDate(d.getUTCDate() + n);
   return d.toISOString().slice(0, 10);
 }
+
+// Spaced repetition (Leitner boxes): days until next review per box.
+const INTERVALS = [1, 3, 7, 16, 35, 90];
 
 // ---------- storage ----------
 
 class Store {
   constructor(kv) { this.kv = kv; this.cache = new Map(); this.dirty = new Set(); }
-  async index() {
-    return (await this.kv.get("users", "json")) || [];
-  }
+  async index() { return (await this.kv.get("users", "json")) || []; }
   async get(chatId, cfg) {
     const key = String(chatId);
     if (this.cache.has(key)) return this.cache.get(key);
     let u = await this.kv.get("user:" + key, "json");
     if (!u) {
-      u = SEED[key] ? structuredClone(SEED[key]) : {
-        chat_id: Number(chatId), name: "", daily_count: cfg.count, hour: cfg.hour, minute: cfg.minute,
-        paused: false, last_daily: "", today: [], seen: {}, known: {}, revise: {}, streak: 0, last_active: "",
-      };
+      u = SEED[key] ? structuredClone(SEED[key]) : { chat_id: Number(chatId), name: "" };
       const idx = await this.index();
       if (!idx.includes(key)) { idx.push(key); await this.kv.put("users", JSON.stringify(idx)); }
       this.dirty.add(key);
     }
-    u.seen ||= {}; u.known ||= {}; u.revise ||= {}; u.queue ||= []; u.today ||= [];
-    u.day_done ||= 0; u.current ||= "";
+    u.chat_id = Number(chatId);
+    u.hour ??= cfg.hour; u.minute ??= cfg.minute; u.paused ??= false;
+    u.seen ||= {}; u.known ||= {}; u.revise ||= {};
+    u.streak ||= 0; u.last_active ||= "";
+    u.c ||= { cur: 1, step: 0, done: {}, pace: cfg.pace, day: "", today: 0, plan: "" };
+    u.srs ||= {}; u.polls ||= {}; u.rq ||= [];
     this.cache.set(key, u);
     return u;
   }
@@ -115,79 +126,42 @@ class TG {
     return j.result;
   }
   send(chatId, html, markup) {
-    const p = { chat_id: chatId, text: html, parse_mode: "HTML", disable_web_page_preview: true };
+    const p = { chat_id: chatId, text: html, parse_mode: "HTML", link_preview_options: { is_disabled: true } };
     if (markup) p.reply_markup = markup;
     return this.call("sendMessage", p).catch((e) => console.log("send:", e.message));
   }
   edit(chatId, msgId, html, markup) {
-    const p = { chat_id: chatId, message_id: msgId, text: html, parse_mode: "HTML", disable_web_page_preview: true };
+    const p = { chat_id: chatId, message_id: msgId, text: html, parse_mode: "HTML", link_preview_options: { is_disabled: true } };
     if (markup) p.reply_markup = markup;
     return this.call("editMessageText", p);
   }
+  markup(chatId, msgId, markup) {
+    return this.call("editMessageReplyMarkup", { chat_id: chatId, message_id: msgId, reply_markup: markup }).catch(() => {});
+  }
 }
-
-// ---------- keyboards ----------
 
 const btn = (text, data) => ({ text, callback_data: data });
-const kb = (...rows) => ({ inline_keyboard: rows });
-const NEXT = btn("➡️ Next question", "next");
-const REPLY_KB = { keyboard: [[{ text: "➡️ Next" }, { text: "📊 Progress" }]], resize_keyboard: true, is_persistent: true };
+const kb = (...rows) => ({ inline_keyboard: rows.filter((r) => r && r.length) });
+const REPLY_KB = { keyboard: [[{ text: "➡️ Next" }, { text: "🔁 Review" }, { text: "🗺 Path" }]], resize_keyboard: true, is_persistent: true };
 
 export const COMMANDS = [
-  ["next", "Next question"],
-  ["today", "Today's questions (current one)"],
-  ["more", "Add 5 extra questions to today"],
-  ["topics", "All topics + study notes"],
-  ["learn", "Notes for a module, e.g. /learn 5"],
-  ["search", "Find questions, e.g. /search rate limiter"],
-  ["quiz", "One random question"],
-  ["revise", "Questions you marked for revision"],
-  ["progress", "Your progress"],
-  ["settime", "Daily time, e.g. /settime 08:30"],
-  ["count", "Questions per day (5-10), e.g. /count 8"],
-  ["pause", "Pause daily questions"],
-  ["resume", "Resume daily questions"],
-  ["help", "How to use this bot"],
+  ["learn", "Continue the course"],
+  ["path", "Course roadmap & your progress"],
+  ["review", "Spaced-repetition review"],
+  ["lesson", "Open a lesson, e.g. /lesson 28"],
+  ["cheat", "Cheat sheet, e.g. /cheat 21"],
+  ["practice", "Practice task of the current lesson"],
+  ["drill", "A random interview question"],
+  ["search", "Find questions, e.g. /search worker pool"],
+  ["progress", "Your stats"],
+  ["pace", "Lessons per day: /pace light|normal|intense"],
+  ["settime", "Daily reminder time, e.g. /settime 08:30"],
+  ["pause", "Pause daily reminders"],
+  ["resume", "Resume daily reminders"],
+  ["help", "How this works"],
 ];
 
-// ---------- picking ----------
-
-function practiceShare(n) {
-  const p = Math.floor((n * 3) / 10);
-  return p < 1 && n >= 3 ? 1 : p;
-}
-
-export function pickNew(u, n, exclude = new Set()) {
-  const out = [];
-  const take = (pool, limit) => {
-    for (const q of pool) {
-      if (out.length >= limit) return;
-      if (!(q.id in u.seen) && !exclude.has(q.id)) { exclude.add(q.id); out.push(q.id); }
-    }
-  };
-  take(CORE, n - practiceShare(n));
-  take(PRACTICE, n);
-  take(QUESTIONS, n);
-  if (out.length >= n) return out;
-  for (const q of QUESTIONS) {
-    if (out.length >= n) return out;
-    if (u.revise[q.id] && !exclude.has(q.id)) { exclude.add(q.id); out.push(q.id); }
-  }
-  const rest = QUESTIONS.filter((q) => !u.known[q.id] && !exclude.has(q.id)).map((q) => q.id);
-  shuffle(rest);
-  for (const id of rest) { if (out.length >= n) break; out.push(id); }
-  return out;
-}
-
-export function pickRevision(u, n, exclude = new Set()) {
-  const ids = QUESTIONS.filter((q) => u.revise[q.id] && !exclude.has(q.id)).map((q) => q.id);
-  shuffle(ids);
-  return ids.slice(0, n);
-}
-
-function shuffle(a) {
-  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
-}
+// ---------- search ----------
 
 export function search(query, limit = 15) {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
@@ -195,296 +169,411 @@ export function search(query, limit = 15) {
   for (const q of QUESTIONS) {
     const body = q.a.toLowerCase();
     let inHead = true, inAny = true;
-    for (const w of words) {
-      if (!q.s.includes(w)) { inHead = false; if (!body.includes(w)) inAny = false; }
-    }
+    for (const w of words) if (!q.s.includes(w)) { inHead = false; if (!body.includes(w)) inAny = false; }
     if (inHead) strong.push(q); else if (inAny) weak.push(q);
   }
   return [...strong, ...weak].slice(0, limit);
+}
+function searchLessons(query) {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  return LESSONS.filter((L) => {
+    const hay = (L.title + " " + L.cards.map((c) => c.title + " " + c.html).join(" ")).toLowerCase();
+    return words.every((w) => hay.includes(w));
+  }).slice(0, 5);
 }
 
 // ---------- bot ----------
 
 export class Bot {
   constructor(env, tg = new TG(env.BOT_TOKEN)) {
-    this.env = env;
     this.cfg = config(env);
     this.tg = tg;
     this.store = new Store(env.STATE);
   }
   today() { return localNow(this.cfg.tz).date; }
-  allowed(chatId) { return this.cfg.allowed.size === 0 || this.cfg.allowed.has(String(chatId)); }
-  send(chatId, html, markup) { return this.tg.send(chatId, html, markup); }
+  allowed(id) { return this.cfg.allowed.size === 0 || this.cfg.allowed.has(String(id)); }
+  send(id, html, markup) { return this.tg.send(id, html, markup); }
 
   async handleUpdate(update) {
     try {
       if (update.callback_query?.message) await this.onCallback(update.callback_query);
+      else if (update.poll_answer) await this.onPollAnswer(update.poll_answer);
       else if (update.message?.text) await this.onMessage(update.message);
     } finally {
       await this.store.flush();
     }
   }
 
-  // ---- messages ----
+  activity(u) {
+    const t = this.today();
+    if (u.last_active === t) return;
+    u.streak = u.last_active === addDays(t, -1) ? u.streak + 1 : 1;
+    u.last_active = t;
+    this.store.touch(u);
+  }
+
+  // ---------- messages ----------
   async onMessage(m) {
-    const chatId = m.chat.id;
-    if (!this.allowed(chatId)) {
-      return this.send(chatId, `🔒 This is a private bot. Your chat ID is <code>${chatId}</code>.`);
-    }
+    const id = m.chat.id;
+    if (!this.allowed(id)) return this.send(id, `🔒 This is a private bot. Your chat ID is <code>${id}</code>.`);
     let text = m.text.trim();
     if (!text.startsWith("/")) {
-      const t = text.toLowerCase().replace(/[➡️.!\s]+/gu, " ").trim();
-      if (["next", "n", "nxt", "next question", "aage", "agla"].includes(t)) text = "/next";
-      else if (["📊 progress", "progress"].includes(t)) text = "/progress";
-      else return this.send(chatId, "Say <b>next</b> (or tap ➡️ Next) for the next question, or /help to see all commands.");
+      const t = text.toLowerCase().replace(/[➡️🔁🗺.!]/gu, "").trim();
+      if (["next", "n", "nxt", "continue", "aage", "agla"].includes(t)) text = "/learn";
+      else if (t === "review") text = "/review";
+      else if (t === "path") text = "/path";
+      else return this.send(id, "Say <b>next</b> to continue your lesson, or /help to see everything I can do.");
     }
     const [first, ...rest] = text.split(/\s+/);
     const cmd = first.split("@")[0].toLowerCase();
-    const arg = rest[0] || "";
-    const u = await this.store.get(chatId, this.cfg);
+    const arg = rest.join(" ");
+    const u = await this.store.get(id, this.cfg);
     if (m.from?.first_name && u.name !== m.from.first_name) { u.name = m.from.first_name; this.store.touch(u); }
 
     switch (cmd) {
       case "/start": return this.cmdStart(u);
-      case "/help": return this.send(chatId, helpText(this.cfg.oneByOne));
-      case "/myid": return this.send(chatId, `Your chat ID: <code>${chatId}</code>`);
-      case "/next": return this.cmdNext(u);
-      case "/today": return this.cmdToday(u);
-      case "/more": {
+      case "/help": return this.send(id, helpText());
+      case "/myid": return this.send(id, `Your chat ID: <code>${id}</code>`);
+      case "/learn": case "/next": case "/continue": case "/today": return this.resume(u);
+      case "/path": case "/topics": return this.cmdPath(u);
+      case "/lesson": {
         const n = Number(arg);
-        return this.cmdMore(u, n >= 1 && n <= 10 ? n : 5);
+        return n ? this.showStep(u, n, 0) : this.cmdPath(u);
       }
-      case "/topics": return this.cmdTopics(u);
-      case "/learn": return Number(arg) ? this.cmdLearn(u, Number(arg)) : this.cmdTopics(u);
-      case "/search": case "/find": return this.cmdSearch(u, rest.join(" "));
-      case "/quiz": return this.sendQuestion(u, QUESTIONS[Math.floor(Math.random() * QUESTIONS.length)], 0, 0);
-      case "/revise": return this.cmdRevise(u);
+      case "/review": return this.startReview(u);
+      case "/cheat": case "/cheatsheet": return this.cmdCheat(u, Number(arg) || this.currentLesson(u));
+      case "/practice": return this.cmdPractice(u, Number(arg) || this.currentLesson(u));
+      case "/drill": case "/quiz": case "/more": return this.cmdDrill(u);
+      case "/search": case "/find": return this.cmdSearch(u, arg);
       case "/progress": return this.cmdProgress(u);
+      case "/pace": {
+        const p = { light: 1, normal: 2, intense: 3 }[arg.toLowerCase()] || Number(arg);
+        if (!(p >= 1 && p <= 4)) return this.send(id, "Choose: <code>/pace light</code> (1 lesson/day), <code>/pace normal</code> (2), <code>/pace intense</code> (3)");
+        u.c.pace = p; this.store.touch(u);
+        const weeks = Math.ceil((TOTAL_LESSONS - Object.keys(u.c.done).length) / p / 7);
+        return this.send(id, `👍 Pace set to <b>${p} lesson${p > 1 ? "s" : ""}/day</b>. You'll finish the course in about <b>${weeks} weeks</b>.`);
+      }
       case "/settime": {
         const mm = /^(\d{1,2}):(\d{2})$/.exec(arg);
-        if (!mm || +mm[1] > 23 || +mm[2] > 59) return this.send(chatId, "⏰ Use HH:MM in 24h format, e.g. <code>/settime 21:30</code>");
+        if (!mm || +mm[1] > 23 || +mm[2] > 59) return this.send(id, "⏰ Use HH:MM (24h), e.g. <code>/settime 21:30</code>");
         u.hour = +mm[1]; u.minute = +mm[2]; this.store.touch(u);
-        return this.send(chatId, `⏰ Daily questions will arrive at <b>${pad(u.hour)}:${pad(u.minute)}</b> (${this.cfg.tz}).`);
+        return this.send(id, `⏰ Your daily plan will arrive at <b>${pad(u.hour)}:${pad(u.minute)}</b>.`);
       }
-      case "/count": {
-        const n = Number(arg);
-        if (!(n >= 5 && n <= 10)) return this.send(chatId, "Use a number from 5 to 10, e.g. <code>/count 8</code>");
-        u.daily_count = n; this.store.touch(u);
-        return this.send(chatId, `👍 You'll get <b>${n}</b> new questions every day.`);
-      }
-      case "/pause": u.paused = true; this.store.touch(u); return this.send(chatId, "⏸ Daily questions paused. /resume when you're ready.");
-      case "/resume": u.paused = false; this.store.touch(u); return this.send(chatId, "▶️ Daily questions resumed.");
+      case "/pause": u.paused = true; this.store.touch(u); return this.send(id, "⏸ Daily reminders paused. /resume when ready.");
+      case "/resume": u.paused = false; this.store.touch(u); return this.send(id, "▶️ Daily reminders resumed.");
       case "/reset":
-        return this.send(chatId, "⚠️ Reset all progress and start from Module 1?",
-          kb([btn("Yes, wipe my progress", "reset:yes"), btn("Cancel", "reset:no")]));
-      default: return this.send(chatId, "Unknown command. Try /help");
+        return this.send(id, "⚠️ Reset ALL course progress and reviews?", kb([btn("Yes, start over", "reset:yes"), btn("Cancel", "reset:no")]));
+      default: return this.send(id, "Unknown command. Try /help");
     }
   }
 
   async cmdStart(u) {
-    const name = esc(u.name || "there");
-    const how = this.cfg.oneByOne
-      ? "Every day I prepare a set of questions and send them <b>one at a time</b>. Answer in your head (or out loud, like a real interview), tap 👀 to see the answer, then say <b>next</b> or tap ➡️ <b>Next</b>."
-      : "Every day I send a fresh set of questions. Answer each in your head, then tap 👀 to see the answer.";
     await this.send(u.chat_id,
-      `👋 Hi ${name}! I'm your <b>Go interview coach</b> for SDE2 prep.\n\n📚 ${QUESTIONS.length} questions across ${MODULES.length} modules, from basics to advanced (runtime internals, concurrency patterns, implement-it-in-Go, tricky outputs).\n\n${how}`,
-      this.cfg.oneByOne ? REPLY_KB : { remove_keyboard: true });
-    return this.cmdToday(u);
+      `👋 Hi ${esc(u.name || "there")}! I'm your <b>Go interview coach</b>.\n\n` +
+      `📚 A <b>${TOTAL_LESSONS}-lesson course</b> covering everything Go interviews ask: slices, maps, interfaces, defer, errors, generics, goroutines, channels, select, context, worker pools, rate limiters, the scheduler, GC, HTTP, databases, testing, and design.\n\n` +
+      `Each lesson (~15 min): 📖 short theory cards → 💻 real examples → ✅ quick quiz → 🎯 interview questions → 🛠 practice task → 📝 cheat sheet.\n\n` +
+      `Then <b>spaced review</b> brings questions back just before you'd forget them.\n\n` +
+      `Tap ➡️ <b>Next</b> (or say <i>next</i>) to move through a lesson.`, REPLY_KB);
+    return this.send(u.chat_id, `Your pace: <b>${u.c.pace} lesson(s)/day</b> (change with /pace). Ready?`,
+      kb([btn(`▶️ ${u.c.step ? "Continue" : "Start"} Lesson ${u.c.cur}`, `L:${u.c.cur}:${u.c.step}`)], [btn("🗺 See the full path", "path")]));
   }
 
-  createDaily(u) {
-    const ids = pickNew(u, u.daily_count || this.cfg.count);
-    const rev = pickRevision(u, 2, new Set(ids));
-    u.today = ids;
-    u.queue = [...ids, ...rev];
-    u.day_done = 0; u.current = ""; u.last_daily = this.today();
+  currentLesson(u) { return Math.min(u.c.cur, TOTAL_LESSONS); }
+
+  resume(u) {
+    if (u.rq.length) return this.reviewNext(u); // finish an open review session first
+    return this.showStep(u, u.c.cur, u.c.step);
+  }
+
+  // ---------- lessons ----------
+  async showStep(u, n, s) {
+    const id = u.chat_id;
+    const L = LESSON[n];
+    if (!L) {
+      if (n > TOTAL_LESSONS) return this.send(id, "🏁 You've completed the whole course! Keep sharp with /review and /drill.");
+      return this.send(id, `🚧 <b>Lesson ${n}</b> is being written and arrives soon.\nMeanwhile: /review your earlier lessons or /drill interview questions.`,
+        kb([btn("🔁 Review", "rv"), btn("🎯 Drill", "drill")]));
+    }
+    const steps = lessonSteps(L);
+    s = Math.max(0, Math.min(s, steps.length - 1));
+    const step = steps[s];
+    const next = (label = "➡️ Next") => btn(label, `L:${n}:${s + 1}`);
+    const prog = `<i>${n}. ${esc(L.title)} · ${s + 1}/${steps.length}</i>`;
+    u.c.cur = n; u.c.step = s + 1;
+    this.activity(u);
     this.store.touch(u);
-    return u.queue.length;
-  }
 
-  async announce(u, n) {
-    if (!n) return;
-    await this.send(u.chat_id, this.cfg.oneByOne
-      ? `📅 <b>Today's ${n} questions are ready.</b> I'll send them one at a time. Say <b>next</b> or tap ➡️ <b>Next</b> when you're ready for the next one.`
-      : `📅 <b>Today's ${n} questions</b> 👇`);
-  }
-
-  async cmdToday(u) {
-    if (u.last_daily !== this.today()) {
-      await this.announce(u, this.createDaily(u));
-      return this.deliver(u);
+    switch (step.t) {
+      case "intro":
+        return this.send(id,
+          `📘 <b>Lesson ${n}/${TOTAL_LESSONS}: ${esc(L.title)}</b>\n<i>Part ${partOf(n)}</i>\n\n🎯 ${L.goal}\n\n` +
+          `In this lesson: ${L.cards.length} cards · ${L.examples.length} examples · ${L.quizzes.length} quiz · ${L.iqs.length} interview Qs${L.practice ? " · 1 practice" : ""}`,
+          kb([next("▶️ Start")]));
+      case "card": {
+        const c = L.cards[step.i];
+        return this.send(id, `📖 <b>${esc(c.title)}</b>\n\n${c.html}\n\n${prog}`, kb([next()]));
+      }
+      case "ex": {
+        const e = L.examples[step.i];
+        return this.send(id, `💻 <b>Example: ${esc(e.title)}</b>\n\n${e.html}\n\n${prog}`, kb([next()]));
+      }
+      case "quiz": {
+        const q = L.quizzes[step.i];
+        if (q.code) await this.send(id, `✅ <b>Quiz</b>\n${q.code}`);
+        try {
+          const msg = await this.tg.call("sendPoll", {
+            chat_id: id, question: q.question, options: q.options.map((text) => ({ text })),
+            type: "quiz", correct_option_id: q.correct, is_anonymous: false,
+            explanation: q.why || undefined, reply_markup: kb([next()]),
+          });
+          this.rememberPoll(u, msg.poll.id, `z:${n}:${step.i}`);
+        } catch (e) {
+          console.log("sendPoll:", e.message);
+          return this.send(id, `✅ ${esc(q.question)}\n\n${q.options.map((o, i) => `${i === q.correct ? "✔️" : "▫️"} ${esc(o)}`).join("\n")}`, kb([next()]));
+        }
+        return;
+      }
+      case "iq": {
+        const key = iqKey(L, step.i);
+        const c = iqContent(key);
+        return this.send(id, `🎯 <b>Interview question</b>\n\n${c.q}\n\n<i>Answer out loud first, then check.</i>\n${prog}`,
+          kb([btn("👀 Show answer", `ia:${key}:${n}:${s}`)], [next("➡️ Skip")]));
+      }
+      case "practice": {
+        const p = L.practice;
+        return this.send(id, `🛠 <b>Practice: ${esc(p.title)}</b>\n\n${p.task}\n\n<i>Write it in your editor and run it before peeking.</i>\n${prog}`,
+          kb([btn("💡 Hint", `ph:${n}`), btn("✅ Solution", `ps:${n}`)], [next()]));
+      }
+      case "done": return this.finishLesson(u, L);
     }
-    const q = BY_ID[u.current];
-    if (q && u.day_done > 0) {
-      const total = u.day_done + u.queue.length;
-      await this.send(u.chat_id, `📅 You're on question <b>${u.day_done} of ${total}</b> today. Here it is again 👇`);
-      return this.sendQuestion(u, q, u.day_done, total);
-    }
-    return this.cmdNext(u);
   }
 
-  async deliver(u) {
-    if (this.cfg.oneByOne) return this.cmdNext(u);
-    for (let i = 0; i < 12; i++) {
-      const empty = u.queue.length === 0;
-      await this.cmdNext(u);
-      if (empty) break;
-    }
-  }
-
-  async cmdNext(u) {
-    let q = null;
-    while (u.queue.length && !q) q = BY_ID[u.queue.shift()];
+  rememberPoll(u, pollId, key) {
+    u.polls[pollId] = key;
+    const ids = Object.keys(u.polls);
+    if (ids.length > 40) for (const old of ids.slice(0, ids.length - 40)) delete u.polls[old];
     this.store.touch(u);
-    if (!q) {
-      return this.send(u.chat_id, this.cfg.oneByOne
-        ? "🎉 <b>Done for today!</b> Great work. New questions arrive tomorrow.\nWant to keep going? Get more questions, revise the ones you marked, or read notes with /topics."
-        : "✅ <b>That's today's set.</b> Want more? Tap below, or read study notes with /topics.",
-      kb([btn("➕ 5 more questions", "more")], [btn("🔁 Revise", "revise"), btn("📊 Progress", "progress")]));
+  }
+
+  async finishLesson(u, L) {
+    const today = this.today();
+    const first = !u.c.done[L.n];
+    if (first) {
+      u.c.done[L.n] = today;
+      for (const k of lessonKeys(L)) if (!u.srs[k]) u.srs[k] = [0, addDays(today, 1)];
     }
-    const seen = q.id in u.seen;
-    if (!seen) u.seen[q.id] = this.today();
-    u.day_done++; u.current = q.id;
-    if (seen && u.revise[q.id]) await this.send(u.chat_id, "🔁 <i>Revision question (you marked it Revise later)</i>");
-    return this.sendQuestion(u, q, u.day_done, u.day_done + u.queue.length);
+    if (u.c.day !== today) { u.c.day = today; u.c.today = 0; }
+    if (first) u.c.today++;
+    u.c.cur = L.n + 1; u.c.step = 0;
+    this.store.touch(u);
+    const doneCount = Object.keys(u.c.done).length;
+    const goal = u.c.today >= u.c.pace
+      ? `🎯 <b>Daily goal reached</b> (${u.c.today}/${u.c.pace})! Great work. Continue if you have energy, or come back tomorrow.`
+      : `📅 Today: ${u.c.today}/${u.c.pace} lessons.`;
+    return this.send(u.chat_id,
+      `🏁 <b>Lesson ${L.n} complete: ${esc(L.title)}</b>\n\nCourse: <code>${bar(doneCount, TOTAL_LESSONS)}</code> ${doneCount}/${TOTAL_LESSONS}\n${goal}\n\nThis lesson's questions will come back in your reviews so you don't forget them.`,
+      kb([btn("📝 Cheat sheet", `cs:${L.n}`)], [btn(`▶️ Lesson ${L.n + 1}`, `L:${L.n + 1}:0`), btn(`🔁 Review (${this.dueKeys(u).length})`, "rv")]));
   }
 
-  sendQuestion(u, q, idx, total) {
-    const rows = [[btn("👀 Show answer", `ans:${q.id}:${idx}:${total}`)]];
-    if (this.cfg.oneByOne) rows.push([NEXT]);
-    return this.send(u.chat_id, questionHTML(q, idx, total), kb(...rows));
+  cmdCheat(u, n) {
+    const L = LESSON[n];
+    if (!L) return this.send(u.chat_id, `No cheat sheet for lesson ${n} yet. See /path`);
+    return this.send(u.chat_id, `📝 <b>Cheat sheet · Lesson ${n}: ${esc(L.title)}</b>\n\n${L.cheat || "(none)"}`);
   }
 
-  async cmdMore(u, n) {
-    if (u.last_daily !== this.today()) this.createDaily(u);
-    const ids = pickNew(u, n, new Set(u.queue));
-    u.queue.push(...ids); this.store.touch(u);
-    if (!ids.length) return this.send(u.chat_id, "Nothing new left. Try /quiz or /revise.");
-    await this.send(u.chat_id, `➕ Added <b>${ids.length}</b> questions to today.`);
-    return this.deliver(u);
+  cmdPractice(u, n) {
+    const L = LESSON[n];
+    if (!L?.practice) return this.send(u.chat_id, `Lesson ${n} has no practice task yet.`);
+    const p = L.practice;
+    return this.send(u.chat_id, `🛠 <b>Practice (lesson ${n}): ${esc(p.title)}</b>\n\n${p.task}`,
+      kb([btn("💡 Hint", `ph:${n}`), btn("✅ Solution", `ps:${n}`)]));
   }
 
-  async cmdRevise(u) {
-    if (u.last_daily !== this.today()) this.createDaily(u);
-    const ids = pickRevision(u, 5, new Set(u.queue));
-    if (!ids.length) return this.send(u.chat_id, "🔁 Your revision list is empty. Tap <i>Revise later</i> on any answer to add it here.");
-    u.queue.unshift(...ids); this.store.touch(u);
-    await this.send(u.chat_id, `🔁 <b>${ids.length} revision questions</b> coming up.`);
-    return this.deliver(u);
-  }
-
-  cmdTopics(u) {
-    let s = "📚 <b>Go roadmap for SDE2</b>\nTap a module to read its study notes.\n\n";
-    const rows = [];
-    for (const m of MODULES) {
-      const qs = QUESTIONS.filter((q) => q.m === m.n);
-      const seen = qs.filter((q) => q.id in u.seen).length;
-      s += `<b>${m.n}.</b> ${esc(m.title)} <i>(${seen}/${qs.length})</i>\n`;
-      rows.push([btn(`${m.n}. ${m.title}`.slice(0, 60), `learn:${m.n}`)]);
+  cmdPath(u) {
+    let s = `🗺 <b>Your Go interview path</b> · ${Object.keys(u.c.done).length}/${TOTAL_LESSONS} done\n`;
+    let part = "";
+    for (let n = 1; n <= TOTAL_LESSONS; n++) {
+      const p = partOf(n);
+      if (p !== part) { part = p; s += `\n<b>${esc(p)}</b>\n`; }
+      const L = LESSON[n];
+      const mark = u.c.done[n] ? "✅" : n === u.c.cur ? "🔵" : L ? "▫️" : "🚧";
+      s += `${mark} ${n}. ${L ? esc(L.title) : "<i>coming soon</i>"}\n`;
     }
-    return this.send(u.chat_id, s, kb(...rows));
+    const cur = u.c.cur;
+    return this.send(u.chat_id, s + "\nOpen any lesson with <code>/lesson N</code>.",
+      kb([btn(`▶️ ${u.c.step ? "Continue" : "Start"} Lesson ${cur}`, `L:${cur}:${u.c.step}`)]));
   }
 
-  async cmdLearn(u, n) {
-    const m = MOD[n];
-    if (!m) return this.send(u.chat_id, `No module ${n}. Modules are 1 to ${MODULES.length}. See /topics`);
-    for (let i = 0; i < m.notes.length; i++) {
-      const head = i === 0 ? `📖 <b>Module ${m.n}: ${esc(m.title)}</b>\n\n` : "";
-      const markup = i === m.notes.length - 1 ? kb([btn("🧠 Quiz me on this module", `mq:${m.n}`)]) : undefined;
-      await this.send(u.chat_id, head + m.notes[i], markup);
+  // ---------- spaced review ----------
+  dueKeys(u) {
+    const t = this.today();
+    return Object.entries(u.srs).filter(([, [, due]]) => due <= t).map(([k]) => k);
+  }
+
+  async startReview(u) {
+    const due = this.dueKeys(u);
+    if (!due.length) {
+      const next = Object.values(u.srs).map(([, d]) => d).sort()[0];
+      return this.send(u.chat_id, Object.keys(u.srs).length
+        ? `🔁 Nothing due right now. Next review: <b>${next}</b>.\nWant extra practice? /drill`
+        : "🔁 Reviews start after you finish your first lesson. Say <b>next</b> to learn!");
     }
+    for (let i = due.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [due[i], due[j]] = [due[j], due[i]]; }
+    u.rq = due.slice(0, 12);
+    this.store.touch(u);
+    await this.send(u.chat_id, `🔁 <b>Review time:</b> ${u.rq.length} question(s). Answer honestly: wrong answers come back sooner.`);
+    return this.reviewNext(u);
+  }
+
+  async reviewNext(u) {
+    const key = u.rq.shift();
+    this.store.touch(u);
+    if (!key) {
+      return this.send(u.chat_id, "✅ <b>Review done!</b> Your memory thanks you.",
+        kb([btn(`▶️ Continue Lesson ${u.c.cur}`, `L:${u.c.cur}:${u.c.step}`)]));
+    }
+    const left = `<i>Review · ${u.rq.length} left after this</i>`;
+    if (key.startsWith("z:")) {
+      const [, n, i] = key.split(":");
+      const q = LESSON[n]?.quizzes[i];
+      if (!q) return this.reviewNext(u);
+      if (q.code) await this.send(u.chat_id, `✅ <b>Quiz · lesson ${n}</b>\n${q.code}`);
+      const msg = await this.tg.call("sendPoll", {
+        chat_id: u.chat_id, question: q.question, options: q.options.map((text) => ({ text })),
+        type: "quiz", correct_option_id: q.correct, is_anonymous: false, explanation: q.why || undefined,
+      }).catch((e) => console.log("sendPoll:", e.message));
+      if (msg) this.rememberPoll(u, msg.poll.id, key + ":r");
+      return;
+    }
+    const c = iqContent(key);
+    if (!c) return this.reviewNext(u);
+    return this.send(u.chat_id, `🎯 ${c.q}\n\n${left}`, kb([btn("👀 Show answer", `ia:${key}:r:0`)]));
+  }
+
+  grade(u, key, ok) {
+    const [box] = u.srs[key] || [0];
+    const nb = ok ? Math.min(box + 1, INTERVALS.length - 1) : 0;
+    u.srs[key] = [nb, addDays(this.today(), ok ? INTERVALS[nb] : 1)];
+    this.store.touch(u);
+  }
+
+  async onPollAnswer(pa) {
+    const id = pa.user?.id;
+    if (!id || !this.allowed(id)) return;
+    const u = await this.store.get(id, this.cfg);
+    const ref = u.polls[pa.poll_id];
+    if (!ref) return;
+    delete u.polls[pa.poll_id];
+    const inReview = ref.endsWith(":r");
+    const key = inReview ? ref.slice(0, -2) : ref;
+    const [, n, i] = key.split(":");
+    const q = LESSON[n]?.quizzes[i];
+    if (!q) return;
+    const ok = pa.option_ids?.[0] === q.correct;
+    this.activity(u);
+    if (inReview || u.srs[key]) this.grade(u, key, ok);
+    else if (!ok) u.srs[key] = [0, addDays(this.today(), 1)]; // missed during the lesson: review tomorrow
+    this.store.touch(u);
+    if (inReview) return this.reviewNext(u);
+  }
+
+  // ---------- drill (bank questions) ----------
+  cmdDrill(u) {
+    const unseen = QUESTIONS.filter((q) => !(q.id in u.seen));
+    const pool = unseen.length ? unseen : QUESTIONS;
+    const q = pool[Math.floor(Math.random() * pool.length)];
+    u.seen[q.id] = this.today(); this.store.touch(u);
+    return this.send(u.chat_id, `🎯 <b>Drill</b>\n\n${bankQuestionHTML(q)}`,
+      kb([btn("👀 Show answer", `ia:${q.id}:d:0`)], [btn("🎲 Another", "drill")]));
   }
 
   cmdSearch(u, query) {
-    if (!query.trim()) return this.send(u.chat_id, "🔎 Usage: <code>/search rate limiter</code>, <code>/search nil interface</code>, <code>/search defer</code>");
-    const res = search(query);
-    if (!res.length) return this.send(u.chat_id, `🔎 No questions found for <b>${esc(query)}</b>. Try fewer or different words.`);
-    let s = `🔎 <b>${res.length} result(s)</b> for <i>${esc(query)}</i>. Tap one to open it:\n\n`;
-    const rows = res.map((q, i) => {
-      s += `${i + 1}. <i>M${q.m}</i> ${esc(q.ti)}\n`;
-      return [btn(`${i + 1}. ${q.ti}`.slice(0, 60), `q:${q.id}`)];
-    });
+    if (!query.trim()) return this.send(u.chat_id, "🔎 Usage: <code>/search worker pool</code>, <code>/search nil interface</code>");
+    const ls = searchLessons(query);
+    const res = search(query, 12);
+    if (!ls.length && !res.length) return this.send(u.chat_id, `🔎 Nothing found for <b>${esc(query)}</b>.`);
+    let s = `🔎 Results for <i>${esc(query)}</i>\n`;
+    const rows = [];
+    if (ls.length) {
+      s += "\n<b>Lessons</b>\n";
+      for (const L of ls) { s += `📘 ${L.n}. ${esc(L.title)}\n`; rows.push([btn(`📘 ${L.n}. ${L.title}`.slice(0, 60), `L:${L.n}:0`)]); }
+    }
+    if (res.length) {
+      s += "\n<b>Interview questions</b>\n";
+      res.forEach((q, i) => { s += `${i + 1}. ${esc(q.ti)}\n`; rows.push([btn(`${i + 1}. ${q.ti}`.slice(0, 60), `q:${q.id}`)]); });
+    }
     return this.send(u.chat_id, s, kb(...rows));
   }
 
   cmdProgress(u) {
-    const total = QUESTIONS.length;
-    const seen = Object.keys(u.seen).length;
-    const known = Object.values(u.known).filter(Boolean).length;
-    const rev = Object.values(u.revise).filter(Boolean).length;
-    let s = `📊 <b>Your progress</b>\n\nSeen: <b>${seen}/${total}</b> (${Math.floor((seen * 100) / total)}%)\n✅ Known: ${known} · 🔁 To revise: ${rev}\n🔥 Streak: ${u.streak} day(s)\n⏰ Daily: ${u.daily_count} questions at ${pad(u.hour)}:${pad(u.minute)}${u.paused ? " (paused)" : ""}\n\n`;
-    for (const m of MODULES) {
-      const qs = QUESTIONS.filter((q) => q.m === m.n);
-      const n = qs.filter((q) => q.id in u.seen).length;
-      s += `<code>${bar(n, qs.length)}</code> ${m.n}. ${esc(m.title)}\n`;
+    const done = Object.keys(u.c.done).length;
+    const items = Object.values(u.srs);
+    const strong = items.filter(([b]) => b >= 3).length;
+    const weak = items.filter(([b]) => b === 0).length;
+    let s = `📊 <b>Your progress</b>\n\n📘 Lessons: <b>${done}/${TOTAL_LESSONS}</b> <code>${bar(done, TOTAL_LESSONS)}</code>\n`;
+    for (const [start, name] of PART) {
+      const end = (PART.find(([s2]) => s2 > start)?.[0] ?? TOTAL_LESSONS + 1) - 1;
+      const total = end - start + 1;
+      const d = Object.keys(u.c.done).filter((n) => n >= start && n <= end).length;
+      s += `<code>${bar(d, total, 6)}</code> ${esc(name)} ${d}/${total}\n`;
     }
-    const left = total - seen;
-    if (left > 0) s += `\n🗓 About ${Math.ceil(left / u.daily_count)} more days to finish the bank at your pace.`;
+    s += `\n🧠 Review items: ${items.length} · strong ${strong} · needs work ${weak}\n🔁 Due now: ${this.dueKeys(u).length}\n🔥 Streak: ${u.streak} day(s)\n⏱ Pace: ${u.c.pace} lesson(s)/day · reminder ${pad(u.hour)}:${pad(u.minute)}${u.paused ? " (paused)" : ""}`;
     return this.send(u.chat_id, s);
   }
 
-  touchStreak(u) {
-    const today = this.today();
-    if (u.last_active === today) return;
-    u.streak = u.last_active === yesterday(today) ? u.streak + 1 : 1;
-    u.last_active = today;
-    this.store.touch(u);
-  }
-
-  // ---- button taps ----
+  // ---------- button taps ----------
   async onCallback(cq) {
-    const chatId = cq.message.chat.id;
+    const id = cq.message.chat.id;
     const msgId = cq.message.message_id;
     let toast = "";
     try {
-      if (!this.allowed(chatId)) { toast = "Private bot"; return; }
-      const u = await this.store.get(chatId, this.cfg);
-      const parts = cq.data.split(":");
-      const id = parts[parts.length - 1];
-      switch (parts[0]) {
-        case "ans": {
-          const q = BY_ID[parts[1]];
-          if (!q) { toast = "This question no longer exists"; return; }
-          this.touchStreak(u);
-          const rows = [[btn("✅ Knew it", `ok:${q.id}`), btn("🔁 Revise later", `rev:${q.id}`)]];
-          if (this.cfg.oneByOne) rows.push([NEXT]);
-          const full = questionHTML(q, +parts[2], +parts[3]) + answerHTML(q);
-          try {
-            await this.tg.edit(chatId, msgId, full, kb(...rows));
-          } catch {
-            await this.send(chatId, "<b>Answer</b>" + answerHTML(q), kb(...rows)); // too long to merge
-          }
+      if (!this.allowed(id)) { toast = "Private bot"; return; }
+      const u = await this.store.get(id, this.cfg);
+      const p = cq.data.split(":");
+      switch (p[0]) {
+        case "L": await this.tg.markup(id, msgId, kb()); return await this.showStep(u, +p[1], +p[2]);
+        case "path": return await this.cmdPath(u);
+        case "cs": return await this.cmdCheat(u, +p[1]);
+        case "ph": case "ps": {
+          const pr = LESSON[p[1]]?.practice;
+          if (!pr) return;
+          return await this.send(id, p[0] === "ph" ? `💡 <b>Hint</b>\n${pr.hint || "No hint for this one."}` : `✅ <b>Solution</b>\n${pr.solution}`);
+        }
+        case "ia": { // show interview answer: ia:<key...>:<lesson|r|d>:<step>
+          const ctx = p.at(-2), s = +p.at(-1);
+          const key = p.slice(1, -2).join(":");
+          const c = iqContent(key);
+          if (!c) return;
+          this.activity(u);
+          const rows = [[btn("✅ Knew it", `g1:${key}:${ctx}:${s}`), btn("🔁 Not yet", `g0:${key}:${ctx}:${s}`)]];
+          try { await this.tg.edit(id, msgId, c.q + c.a, kb(...rows)); }
+          catch { await this.send(id, "<b>Answer</b>" + c.a, kb(...rows)); }
           return;
         }
-        case "ok": case "rev": {
-          if (parts[0] === "ok") { u.known[id] = true; delete u.revise[id]; toast = "✅ Nice! Marked as known"; }
-          else { u.revise[id] = true; delete u.known[id]; toast = "🔁 Added to /revise"; }
+        case "g1": case "g0": {
+          const ok = p[0] === "g1";
+          const ctx = p.at(-2), s = +p.at(-1);
+          const key = p.slice(1, -2).join(":");
+          if (ctx === "r" || ctx === "d" || u.srs[key]) this.grade(u, key, ok);
+          else if (!ok) u.srs[key] = [0, addDays(this.today(), 1)];
+          if (BY_ID[key]) { if (ok) { u.known[key] = true; delete u.revise[key]; } else { u.revise[key] = true; } }
           this.store.touch(u);
-          await this.tg.call("editMessageReplyMarkup", {
-            chat_id: chatId, message_id: msgId,
-            reply_markup: this.cfg.oneByOne ? kb([NEXT]) : kb(),
-          }).catch(() => {});
-          return;
+          toast = ok ? "✅ Nice!" : "🔁 It'll come back soon";
+          await this.tg.markup(id, msgId, kb());
+          if (ctx === "r") return await this.reviewNext(u);
+          if (ctx === "d") return;
+          return await this.showStep(u, +ctx, s + 1);
         }
-        case "next": return await this.cmdNext(u);
-        case "more": return await this.cmdMore(u, 5);
-        case "revise": return await this.cmdRevise(u);
-        case "progress": return await this.cmdProgress(u);
-        case "learn": return await this.cmdLearn(u, Number(id));
-        case "q": if (BY_ID[id]) await this.sendQuestion(u, BY_ID[id], 0, 0); return;
-        case "mq": {
-          const qs = QUESTIONS.filter((q) => q.m === Number(id));
-          if (qs.length) await this.sendQuestion(u, qs[Math.floor(Math.random() * qs.length)], 0, 0);
-          return;
-        }
+        case "rv": return await this.startReview(u);
+        case "drill": return await this.cmdDrill(u);
+        case "q": { const q = BY_ID[p[1]]; if (q) await this.send(id, bankQuestionHTML(q), kb([btn("👀 Show answer", `ia:${q.id}:d:0`)])); return; }
         case "reset":
-          if (parts[1] === "yes") {
-            Object.assign(u, { seen: {}, known: {}, revise: {}, today: [], queue: [], last_daily: "", streak: 0, day_done: 0, current: "" });
+          if (p[1] === "yes") {
+            u.c = { cur: 1, step: 0, done: {}, pace: u.c.pace, day: "", today: 0, plan: "" };
+            u.srs = {}; u.rq = []; u.polls = {};
             this.store.touch(u);
-            await this.tg.edit(chatId, msgId, "♻️ Progress reset. Send /today to start from Module 1.").catch(() => {});
-          } else {
-            await this.tg.edit(chatId, msgId, "Reset cancelled.").catch(() => {});
-          }
+            await this.tg.edit(id, msgId, "♻️ Progress reset. Say <b>next</b> to start Lesson 1.").catch(() => {});
+          } else await this.tg.edit(id, msgId, "Reset cancelled.").catch(() => {});
           return;
       }
     } finally {
@@ -492,31 +581,39 @@ export class Bot {
     }
   }
 
-  // ---- scheduled ----
+  // ---------- daily plan (cron) ----------
   async runDue() {
     const now = localNow(this.cfg.tz);
     for (const key of await this.store.index()) {
       if (!this.allowed(key)) continue;
       const u = await this.store.get(key, this.cfg);
-      if (u.paused || u.last_daily === now.date) continue;
+      if (u.paused || u.c.plan === now.date) continue;
       if (now.hour * 60 + now.minute < u.hour * 60 + u.minute) continue;
-      const n = this.createDaily(u);
+      u.c.plan = now.date;
+      this.store.touch(u);
+      const lessons = [];
+      for (let n = u.c.cur; lessons.length < u.c.pace && n <= TOTAL_LESSONS; n++) lessons.push(n);
+      const due = this.dueKeys(u).length;
       const greet = now.hour < 12 ? "☀️ <b>Good morning!</b>" : now.hour < 17 ? "🌤 <b>Good afternoon!</b>" : "🌙 <b>Good evening!</b>";
-      await this.send(u.chat_id, `${greet} Time for today's Go practice.${u.streak > 1 ? ` 🔥 ${u.streak}-day streak, keep it going!` : ""}`);
-      await this.announce(u, n);
-      await this.deliver(u);
+      let s = `${greet}${u.streak > 1 ? ` 🔥 ${u.streak}-day streak!` : ""}\n\n<b>Today's plan</b>\n`;
+      for (const n of lessons) s += `📘 Lesson ${n}: ${LESSON[n] ? esc(LESSON[n].title) : "<i>coming soon</i>"}\n`;
+      if (due) s += `🔁 ${due} review question(s) due\n`;
+      const rows = [];
+      if (lessons.length) rows.push([btn(`▶️ ${u.c.step ? "Continue" : "Start"} Lesson ${u.c.cur}`, `L:${u.c.cur}:${u.c.step}`)]);
+      if (due) rows.push([btn(`🔁 Review first (${due})`, "rv")]);
+      await this.send(u.chat_id, s, kb(...rows));
     }
     await this.store.flush();
   }
 }
 
-function helpText(oneByOne) {
-  let s = "<b>How it works</b>\n" + (oneByOne
-    ? "A new set is prepared daily and sent <b>one question at a time</b>. Tap 👀 for the answer, mark ✅ <i>Knew it</i> or 🔁 <i>Revise later</i>, then say <b>next</b> or tap ➡️ Next."
-    : "A new set arrives daily. Tap 👀 for each answer, then mark ✅ <i>Knew it</i> or 🔁 <i>Revise later</i>.") + "\n\n<b>Commands</b>\n";
+function helpText() {
+  let s = "<b>How it works</b>\n" +
+    "• Lessons: tap ➡️ <b>Next</b> (or say <i>next</i>) to move through theory → examples → quiz → interview Qs → practice.\n" +
+    "• Quizzes are Telegram polls: tap an answer to see if you're right and why.\n" +
+    "• Interview questions: answer out loud, tap 👀, then rate yourself ✅/🔁.\n" +
+    "• Everything you learn comes back in /review at growing intervals (1, 3, 7, 16, 35 days).\n" +
+    "• A daily plan arrives at your set time.\n\n<b>Commands</b>\n";
   for (const [c, d] of COMMANDS) s += `/${c}: ${esc(d)}\n`;
-  return s + "/reset: start over from Module 1";
+  return s + "/reset: start the course over";
 }
-
-const pad = (n) => String(n).padStart(2, "0");
-const bar = (n, total) => { const f = Math.floor((n * 10) / total); return "█".repeat(f) + "░".repeat(10 - f); };
