@@ -126,7 +126,7 @@ test("interview question inside a lesson: show answer then grade moves to next s
 test("path, cheat, practice, drill, search, progress, pace, settime", async () => {
   const e = env();
   const b = () => new Bot(e);
-  for (const c of ["/path", "/cheat 6", "/practice 7", "/drill", "/search slice append", "/progress", "/pace intense", "/settime 07:45", "/lesson 59", "/help", "hello"]) {
+  for (const c of ["/path", "/cheat 6", "/practice 7", "/drill", "/search slice append", "/progress", "/pace intense", "/settime 07:45", "/lesson 30", "/help", "hello"]) {
     await b().handleUpdate(msg(c));
   }
   const t = texts();
