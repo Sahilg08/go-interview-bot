@@ -30,8 +30,8 @@ func TestBankLoadsAndRenders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(b.Modules) != 12 {
-		t.Errorf("want 12 modules, got %d", len(b.Modules))
+	if len(b.Modules) != 13 {
+		t.Errorf("want 13 modules, got %d", len(b.Modules))
 	}
 	for _, m := range b.Modules {
 		if m.Title == "" || m.Notes == "" || len(m.Questions) < 8 {

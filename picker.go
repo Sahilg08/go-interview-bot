@@ -8,10 +8,12 @@ import "math/rand"
 // both concepts and hands-on interview questions.
 const practiceFrom = 10
 
+func isPractice(m int) bool { return m >= practiceFrom && m <= 12 }
+
 func (b *Bank) corePool() []*Question {
 	var out []*Question
 	for _, q := range b.All {
-		if q.Module < practiceFrom {
+		if !isPractice(q.Module) {
 			out = append(out, q)
 		}
 	}
@@ -22,7 +24,7 @@ func (b *Bank) corePool() []*Question {
 func (b *Bank) practicePool() []*Question {
 	var mods [][]*Question
 	for _, m := range b.Modules {
-		if m.N >= practiceFrom {
+		if isPractice(m.N) {
 			mods = append(mods, m.Questions)
 		}
 	}
