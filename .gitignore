@@ -2,3 +2,4 @@
 *.exe
 go-interview-bot-linux
 .dev.vars
+.wrangler/
