@@ -28,7 +28,7 @@ test("web app: page, course, auth, events sync with bot state", async () => {
   assert.match(await page.text(), /Go <b>Interview<\/b> Coach/);
 
   const course = await (await get(e, "/api/course")).json();
-  assert.ok(course.lessons.length >= 12 && course.bank.length === 235);
+  assert.ok(course.lessons.length >= 12 && course.bank.length === 268);
 
   assert.equal((await get(e, "/api/state?u=555&k=wrong")).status, 401);
   const k = await webKey("T", "555");

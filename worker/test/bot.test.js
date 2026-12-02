@@ -126,7 +126,7 @@ test("interview question inside a lesson: show answer then grade moves to next s
 test("path, cheat, practice, drill, search, progress, pace, settime", async () => {
   const e = env();
   const b = () => new Bot(e);
-  for (const c of ["/path", "/cheat 6", "/practice 7", "/drill", "/search slice append", "/progress", "/pace intense", "/settime 07:45", "/lesson 45", "/help", "hello"]) {
+  for (const c of ["/path", "/cheat 6", "/practice 7", "/drill", "/search slice append", "/progress", "/pace intense", "/settime 07:45", "/lesson 48", "/help", "hello"]) {
     await b().handleUpdate(msg(c));
   }
   const t = texts();
@@ -179,7 +179,7 @@ test("content limits: every message fits Telegram and has balanced HTML", () => 
       assert.ok(q.question.length <= 300 && q.options.every((o) => o.length <= 100) && q.why.length <= 200);
     }
   }
-  assert.equal(QUESTIONS.length, 235);
+  assert.equal(QUESTIONS.length, 268);
   assert.ok(LESSONS.length >= 12);
   assert.match(search("worker pool")[0].q.toLowerCase(), /worker pool/);
   assert.equal(localNow("Asia/Kolkata", new Date("2026-11-30T03:30:00Z")).hour, 9);
