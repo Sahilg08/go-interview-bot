@@ -78,7 +78,7 @@ function parseLesson(file) {
       case "goal": L.goal = arg; cur = (t) => { if (t) L.goal += " " + t; }; break;
       case "card": { const c = { title: arg }; L.cards.push(c); cur = (t) => (c.body = t); break; }
       case "example": { const e = { title: arg }; L.examples.push(e); cur = (t) => (e.code = t); break; }
-      case "output": { const e = L.examples.at(-1) || err("@output without @example"); cur = (t) => (e.output = t); break; }
+      case "output": { const e = L.examples.at(-1) || err("@output without @example"); e.nondet = /nondeterministic/.test(arg); cur = (t) => (e.output = t); break; }
       case "explain": { const e = L.examples.at(-1) || err("@explain without @example"); cur = (t) => (e.explain = t); break; }
       case "quiz": { const q = {}; L.quizzes.push(q); cur = (t) => (q.raw = t); break; }
       case "why": { const q = L.quizzes.at(-1) || err("@why without @quiz"); cur = (t) => (q.why = (arg + " " + t).trim()); break; }
@@ -144,7 +144,7 @@ function render(L) {
     cards: L.cards.map((c) => ({ title: c.title, html: md(c.body || "") })),
     examples: L.examples.map((e) => ({
       title: e.title,
-      html: md(e.code) + "\n<b>Output</b>\n<pre>" + esc(e.output || "(no output)") + "</pre>" + (e.explain ? "\n" + md(e.explain) : ""),
+      html: md(e.code) + `\n<b>Output</b>${e.nondet ? " <i>(typical run: can vary)</i>" : ""}\n<pre>` + esc(e.output || "(no output)") + "</pre>" + (e.explain ? "\n" + md(e.explain) : ""),
     })),
     quizzes: L.quizzes,
     iqs: L.iqs.map((q) => (q.ref ? { ref: q.ref } : { q: md(q.q), a: md(q.a) })),
@@ -165,12 +165,14 @@ function verify(L) {
     fs.writeFileSync(path.join(dir, "main.go"), code);
     fs.writeFileSync(path.join(dir, "go.mod"), "module ex\n\ngo 1.24\n");
     let out;
+    const race = L.n >= 19 && L.n <= 34; // concurrency lessons also run under the race detector
     try {
-      out = execFileSync("go", ["run", "."], { cwd: dir, encoding: "utf8", timeout: 60000, stdio: ["ignore", "pipe", "pipe"] });
+      out = execFileSync("go", race ? ["run", "-race", "."] : ["run", "."], { cwd: dir, encoding: "utf8", timeout: 120000, stdio: ["ignore", "pipe", "pipe"] });
     } catch (e) {
       if (expect === undefined) throw new Error(`lesson ${L.n} ${label}: does not run:\n${e.stderr}`);
       out = (e.stdout || "") + (e.stderr || ""); // examples may demonstrate panics/deadlocks
     }
+    if (/WARNING: DATA RACE/.test(out)) throw new Error(`lesson ${L.n} ${label}: DATA RACE detected\n${out.slice(0, 2000)}`);
     if (expect !== undefined) {
       const norm = (s) => s.replace(/goroutine \d+ \[[^\]]+\]:[\s\S]*/, "").split("\n").map((l) => l.trimEnd()).join("\n").trim();
       if (!norm(out).startsWith(norm(expect)) && norm(out) !== norm(expect)) {
@@ -178,7 +180,7 @@ function verify(L) {
       }
     }
   };
-  L.examples.forEach((e, i) => run(goCode(e.code), `example ${i + 1} "${e.title}"`, e.output === "(nondeterministic)" ? undefined : e.output));
+  L.examples.forEach((e, i) => run(goCode(e.code), `example ${i + 1} "${e.title}"`, e.nondet ? undefined : e.output));
   if (L.practice?.solution) run(goCode(L.practice.solution), "practice solution", undefined);
 }
 
