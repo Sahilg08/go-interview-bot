@@ -18,7 +18,7 @@ const BY_ID = Object.fromEntries(QUESTIONS.map((q) => [q.id, q]));
 const MOD = Object.fromEntries(MODULES.map((m) => [m.n, m]));
 const LESSON = Object.fromEntries(LESSONS.map((l) => [l.n, l]));
 const LEVEL = { basic: "🟢 Basic", intermediate: "🟡 Intermediate", advanced: "🔴 Advanced" };
-const PART = [[1, "A · Go essentials"], [13, "B · Interfaces & types"], [19, "C · Concurrency"],
+export const PART = [[1, "A · Go essentials"], [13, "B · Interfaces & types"], [19, "C · Concurrency"],
   [35, "D · Runtime internals"], [42, "E · Backend Go"], [54, "F · Design & idioms"], [58, "G · Interview arena"]];
 const partOf = (n) => PART.filter(([s]) => n >= s).at(-1)[1];
 
@@ -44,11 +44,11 @@ export function lessonSteps(L) {
 }
 
 // Review items: "z:<lesson>:<quiz>" (quiz), "i:<lesson>:<iq>" (new interview q), or a bank id.
-function iqKey(L, i) { const q = L.iqs[i]; return q.ref || `i:${L.n}:${i}`; }
-function lessonKeys(L) {
+export function iqKey(L, i) { const q = L.iqs[i]; return q.ref || `i:${L.n}:${i}`; }
+export function lessonKeys(L) {
   return [...L.quizzes.map((_, i) => `z:${L.n}:${i}`), ...L.iqs.map((_, i) => iqKey(L, i))];
 }
-function iqContent(key) {
+export function iqContent(key) {
   if (BY_ID[key]) { const q = BY_ID[key]; return { q: bankQuestionHTML(q), a: bankAnswerHTML(q) }; }
   const [, n, i] = key.split(":");
   const q = LESSON[n]?.iqs[i];
@@ -80,11 +80,11 @@ export function addDays(date, n) {
 }
 
 // Spaced repetition (Leitner boxes): days until next review per box.
-const INTERVALS = [1, 3, 7, 16, 35, 90];
+export const INTERVALS = [1, 3, 7, 16, 35, 90];
 
 // ---------- storage ----------
 
-class Store {
+export class Store {
   constructor(kv) { this.kv = kv; this.cache = new Map(); this.dirty = new Set(); }
   async index() { return (await this.kv.get("users", "json")) || []; }
   async get(chatId, cfg) {
@@ -158,8 +158,16 @@ export const COMMANDS = [
   ["settime", "Daily reminder time, e.g. /settime 08:30"],
   ["pause", "Pause daily reminders"],
   ["resume", "Resume daily reminders"],
+  ["web", "Open the study website (notes & progress)"],
   ["help", "How this works"],
 ];
+
+// Private web-app key: HMAC-SHA256(bot token, "web:<chat id>").
+export async function webKey(token, chatId) {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(token), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode("web:" + chatId));
+  return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 32);
+}
 
 // ---------- search ----------
 
@@ -185,8 +193,10 @@ function searchLessons(query) {
 // ---------- bot ----------
 
 export class Bot {
-  constructor(env, tg = new TG(env.BOT_TOKEN)) {
+  constructor(env, tg = new TG(env.BOT_TOKEN), origin = env.PUBLIC_ORIGIN || "") {
     this.cfg = config(env);
+    this.token = env.BOT_TOKEN;
+    this.origin = origin;
     this.tg = tg;
     this.store = new Store(env.STATE);
   }
@@ -234,6 +244,11 @@ export class Bot {
       case "/start": return this.cmdStart(u);
       case "/help": return this.send(id, helpText());
       case "/myid": return this.send(id, `Your chat ID: <code>${id}</code>`);
+      case "/web": case "/app": {
+        if (!this.origin) return this.send(id, "Open your Worker's /setup page once, then try /web again.");
+        const k = await webKey(this.token, id);
+        return this.send(id, `🌐 <b>Your private study site</b>\nNotes, progress tracker, lessons and review in the browser, synced with this chat:\n${this.origin}/app?u=${id}&amp;k=${k}\n\n<i>Don't share this link: it opens your progress.</i>`);
+      }
       case "/learn": case "/next": case "/continue": case "/today": return this.resume(u);
       case "/path": case "/topics": return this.cmdPath(u);
       case "/lesson": {
@@ -355,7 +370,8 @@ export class Bot {
     this.store.touch(u);
   }
 
-  async finishLesson(u, L) {
+  // completeLesson records a finished lesson and schedules its items for review.
+  completeLesson(u, L) {
     const today = this.today();
     const first = !u.c.done[L.n];
     if (first) {
@@ -364,8 +380,13 @@ export class Bot {
     }
     if (u.c.day !== today) { u.c.day = today; u.c.today = 0; }
     if (first) u.c.today++;
-    u.c.cur = L.n + 1; u.c.step = 0;
+    if (u.c.cur <= L.n) { u.c.cur = L.n + 1; u.c.step = 0; }
+    this.activity(u);
     this.store.touch(u);
+  }
+
+  async finishLesson(u, L) {
+    this.completeLesson(u, L);
     const doneCount = Object.keys(u.c.done).length;
     const goal = u.c.today >= u.c.pace
       ? `🎯 <b>Daily goal reached</b> (${u.c.today}/${u.c.pace})! Great work. Continue if you have energy, or come back tomorrow.`

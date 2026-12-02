@@ -1,0 +1,420 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Go Interview Coach</title>
+<style>
+:root{
+  --bg:#f5f6f8;--panel:#fff;--ink:#1d2329;--muted:#66707a;--line:#e2e5e9;
+  --go:#00add8;--go-ink:#007d9c;--go-soft:#e3f6fb;--ok:#1a7f37;--ok-soft:#e6f4ea;--bad:#c62828;--bad-soft:#fdecea;
+  --warn:#9a6700;--code:#0f1720;--code-ink:#e6edf3;--radius:14px;
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#0f1418;--panel:#161d23;--ink:#e6edf3;--muted:#93a1ad;--line:#26313a;
+  --go-soft:#0d2f38;--ok-soft:#10301b;--bad-soft:#3a1514;--code:#0b1116;
+}}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+a{color:var(--go-ink)}
+header{position:sticky;top:0;z-index:5;background:var(--panel);border-bottom:1px solid var(--line)}
+.bar{max-width:960px;margin:0 auto;display:flex;align-items:center;gap:6px;padding:10px 16px;overflow-x:auto}
+.brand{font-weight:800;margin-right:10px;white-space:nowrap}
+.brand b{color:var(--go)}
+@media (max-width:560px){.brand{font-size:0}.brand::first-letter{font-size:20px}nav a{padding:6px 9px}}
+nav{display:flex;gap:2px}
+nav a{padding:7px 12px;border-radius:999px;text-decoration:none;color:var(--muted);font-weight:600;font-size:14px;white-space:nowrap}
+nav a.on{background:var(--go-soft);color:var(--go-ink)}
+main{max-width:960px;margin:0 auto;padding:20px 16px 80px}
+h1{font-size:26px;margin:4px 0 6px;line-height:1.25}
+h2{font-size:19px;margin:28px 0 10px}
+h3{font-size:16px;margin:0 0 8px}
+.muted{color:var(--muted)}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:18px 20px;margin:12px 0}
+.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+.tile{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px}
+.tile .num{font-size:28px;font-weight:800;line-height:1.1}
+.tile .lbl{color:var(--muted);font-size:13px}
+.btn{display:inline-flex;align-items:center;gap:8px;border:0;border-radius:10px;padding:10px 16px;font:inherit;font-weight:700;cursor:pointer;text-decoration:none;background:var(--go);color:#fff}
+.btn.ghost{background:transparent;color:var(--go-ink);border:1px solid var(--line)}
+.btn.ok{background:var(--ok)}.btn.bad{background:var(--bad)}
+.btn:disabled{opacity:.5;cursor:default}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.progress{height:10px;background:var(--line);border-radius:99px;overflow:hidden}
+.progress>i{display:block;height:100%;background:linear-gradient(90deg,var(--go),#5dc9e2);border-radius:99px}
+.part{margin:18px 0 6px;font-weight:800;font-size:14px;letter-spacing:.02em;text-transform:uppercase;color:var(--muted)}
+.lrow{display:flex;align-items:center;gap:12px;padding:10px 14px;border:1px solid var(--line);background:var(--panel);border-radius:12px;margin:6px 0;text-decoration:none;color:inherit}
+.lrow:hover{border-color:var(--go)}
+.lrow .n{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:13px;background:var(--line);flex:none}
+.lrow.done .n{background:var(--ok);color:#fff}.lrow.cur .n{background:var(--go);color:#fff}
+.lrow.soon{opacity:.55;pointer-events:none}
+.lrow .t{flex:1}.lrow .d{font-size:12px;color:var(--muted)}
+.pill{display:inline-block;font-size:12px;font-weight:700;padding:2px 9px;border-radius:99px;background:var(--go-soft);color:var(--go-ink)}
+.toc{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0}
+.toc a{font-size:13px;text-decoration:none;padding:4px 10px;border-radius:99px;border:1px solid var(--line);color:var(--muted)}
+.card h3{display:flex;gap:8px;align-items:center}
+pre{background:var(--code);color:var(--code-ink);padding:14px 16px;border-radius:10px;overflow-x:auto;font:13.5px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;margin:10px 0}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.92em}
+:not(pre)>code{background:var(--go-soft);color:var(--go-ink);padding:1px 6px;border-radius:5px}
+.k{color:#ff7b72}.s{color:#a5d6ff}.c{color:#8b949e;font-style:italic}.nm{color:#79c0ff}.f{color:#d2a8ff}
+.body{white-space:pre-wrap}
+.body pre{white-space:pre}
+.opt{display:block;width:100%;text-align:left;margin:6px 0;padding:10px 14px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:inherit;font:inherit;cursor:pointer}
+.opt:hover{border-color:var(--go)}
+.opt.right{background:var(--ok-soft);border-color:var(--ok)}
+.opt.wrong{background:var(--bad-soft);border-color:var(--bad)}
+.why{margin-top:8px;padding:10px 12px;border-radius:10px;background:var(--go-soft);font-size:14px}
+.hidden{display:none}
+textarea{width:100%;min-height:140px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:inherit;padding:12px;font:15px/1.5 inherit;resize:vertical}
+input[type=search]{width:100%;padding:12px 14px;border-radius:12px;border:1px solid var(--line);background:var(--panel);color:inherit;font:inherit}
+.heat{display:grid;grid-template-columns:repeat(14,1fr);gap:4px}
+.heat i{aspect-ratio:1;border-radius:4px;background:var(--line)}
+.heat i.l1{background:#9be0f0}.heat i.l2{background:#38c0e0}.heat i.l3{background:var(--go-ink)}
+.ring{width:120px;height:120px}
+.toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-weight:600;opacity:0;transition:.25s;pointer-events:none}
+.toast.on{opacity:1}
+.err{padding:40px 20px;text-align:center}
+.sticky-actions{position:sticky;bottom:0;display:flex;gap:10px;justify-content:space-between;margin-top:24px;padding:16px 0 12px;background:linear-gradient(transparent,var(--bg) 35%)}
+@media print{header,.no-print,.btn,.sticky-actions{display:none!important}body{background:#fff}.panel{border:0;padding:0}pre{background:#f4f4f4;color:#000}}
+</style>
+</head>
+<body>
+<header><div class="bar">
+  <div class="brand">🐹 Go <b>Interview</b> Coach</div>
+  <nav id="nav">
+    <a href="#/home" data-r="home">Home</a>
+    <a href="#/path" data-r="path">Path</a>
+    <a href="#/notes" data-r="notes">Notes</a>
+    <a href="#/review" data-r="review">Review</a>
+    <a href="#/search" data-r="search">Search</a>
+  </nav>
+</div></header>
+<main id="app"><div class="err muted">Loading…</div></main>
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+// ---------- auth & API ----------
+const qs = new URLSearchParams(location.search);
+let U = qs.get("u"), K = qs.get("k");
+try {
+  if (U && K) localStorage.setItem("goc", JSON.stringify({ u: U, k: K }));
+  else ({ u: U, k: K } = JSON.parse(localStorage.getItem("goc") || "{}"));
+} catch {}
+const api = (path, body) => fetch(`${path}?u=${encodeURIComponent(U || "")}&k=${encodeURIComponent(K || "")}`,
+  body ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {})
+  .then(async (r) => { const j = await r.json(); if (!r.ok) throw new Error(j.error || r.status); return j; });
+
+let C = null;   // course content
+let S = null;   // user state
+const $app = document.getElementById("app");
+const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+function toast(t) { const el = document.getElementById("toast"); el.textContent = t; el.classList.add("on"); setTimeout(() => el.classList.remove("on"), 1600); }
+async function send(ev) { try { S = await api("/api/event", ev); return S; } catch (e) { toast("⚠️ " + e.message); } }
+
+// ---------- helpers ----------
+const LESSON = () => Object.fromEntries(C.lessons.map((l) => [l.n, l]));
+const BANK = () => Object.fromEntries(C.bank.map((q) => [q.id, q]));
+const doneCount = () => Object.keys(S.c.done).length;
+const partOf = (n) => C.parts.filter(([s]) => n >= s).at(-1)[1];
+const partRange = (i) => [C.parts[i][0], (C.parts[i + 1]?.[0] ?? C.total + 1) - 1];
+const pct = (a, b) => (b ? Math.round((a * 100) / b) : 0);
+const bar = (p) => `<div class="progress"><i style="width:${p}%"></i></div>`;
+const plainText = (html) => html.replace(/<[^>]+>/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+const iqKey = (L, i) => L.iqs[i].ref || `i:${L.n}:${i}`;
+function iqContent(key) {
+  const b = BANK()[key];
+  if (b) return { q: b.q, a: b.a + (b.t ? `<h3 style="margin-top:14px">🎯 Interview angle</h3>${b.t}` : "") };
+  const [, n, i] = key.split(":");
+  const q = LESSON()[n]?.iqs[i];
+  return q && { q: q.q, a: q.a };
+}
+
+// Go syntax highlighting for <pre> blocks (runs on text, so it can't break HTML).
+const KW = /\b(break|case|chan|const|continue|default|defer|else|fallthrough|for|func|go|goto|if|import|interface|map|package|range|return|select|struct|switch|type|var|nil|true|false|iota)\b/;
+function highlight(root) {
+  root.querySelectorAll("pre").forEach((pre) => {
+    const src = pre.textContent;
+    const re = /(\/\/[^\n]*|\/\*[\s\S]*?\*\/)|("(?:\\.|[^"\\\n])*"|`[^`]*`|'(?:\\.|[^'\\\n])*')|\b(\d+(?:\.\d+)?)\b|\b([A-Za-z_]\w*)(?=\()|\b([A-Za-z_]\w*)\b/g;
+    let out = "", last = 0, m;
+    while ((m = re.exec(src))) {
+      out += esc(src.slice(last, m.index));
+      const t = esc(m[0]);
+      if (m[1]) out += `<span class="c">${t}</span>`;
+      else if (m[2]) out += `<span class="s">${t}</span>`;
+      else if (m[3]) out += `<span class="nm">${t}</span>`;
+      else if (KW.test(m[0]) && m[0].match(KW)[0] === m[0]) out += `<span class="k">${t}</span>`;
+      else if (m[4]) out += `<span class="f">${t}</span>`;
+      else out += t;
+      last = re.lastIndex;
+    }
+    pre.innerHTML = out + esc(src.slice(last));
+  });
+}
+
+// ---------- views ----------
+function viewHome() {
+  const L = LESSON();
+  const d = doneCount(), p = pct(d, C.total);
+  const cur = Math.min(S.c.cur, C.total), curL = L[cur];
+  const notes = Object.keys(S.notes || {}).length;
+  const items = Object.values(S.srs), strong = items.filter(([b]) => b >= 3).length;
+  // activity heatmap: lessons completed per day, last 28 days
+  const byDay = {};
+  for (const date of Object.values(S.c.done)) byDay[date] = (byDay[date] || 0) + 1;
+  const days = [];
+  const t0 = new Date(S.today + "T12:00:00Z");
+  for (let i = 27; i >= 0; i--) { const dt = new Date(t0); dt.setUTCDate(dt.getUTCDate() - i); days.push(dt.toISOString().slice(0, 10)); }
+  const heat = days.map((x) => { const n = byDay[x] || 0; return `<i title="${x}: ${n} lesson(s)" class="${n >= 3 ? "l3" : n === 2 ? "l2" : n === 1 ? "l1" : ""}"></i>`; }).join("");
+  const R = 52, CIRC = 2 * Math.PI * R;
+  const parts = C.parts.map(([s, name], i) => {
+    const [a, b] = partRange(i); let dn = 0;
+    for (let n = a; n <= b; n++) if (S.c.done[n]) dn++;
+    return `<div style="margin:10px 0"><div class="row" style="justify-content:space-between"><span>${esc(name)}</span><span class="muted">${dn}/${b - a + 1}</span></div>${bar(pct(dn, b - a + 1))}</div>`;
+  }).join("");
+  const todayDone = S.c.day === S.today ? S.c.today : 0;
+  return `
+  <h1>Hi ${esc(S.name || "there")} 👋</h1>
+  <p class="muted">Your Go interview prep at a glance.</p>
+  <div class="panel row" style="gap:22px">
+    <svg class="ring" viewBox="0 0 120 120"><circle cx="60" cy="60" r="${R}" fill="none" stroke="var(--line)" stroke-width="12"/>
+      <circle cx="60" cy="60" r="${R}" fill="none" stroke="var(--go)" stroke-width="12" stroke-linecap="round"
+        stroke-dasharray="${(CIRC * p) / 100} ${CIRC}" transform="rotate(-90 60 60)"/>
+      <text x="60" y="58" text-anchor="middle" font-size="24" font-weight="800" fill="currentColor">${p}%</text>
+      <text x="60" y="78" text-anchor="middle" font-size="11" fill="var(--muted)">course</text></svg>
+    <div style="flex:1;min-width:220px">
+      <div class="muted" style="font-size:14px">Next up</div>
+      <h3 style="font-size:20px;margin:2px 0 10px">${curL ? `Lesson ${cur}: ${esc(curL.title)}` : `Lesson ${cur} (coming soon)`}</h3>
+      <div class="row">
+        ${curL ? `<a class="btn" href="#/lesson/${cur}">▶ ${S.c.done[cur] ? "Open" : "Start"} lesson</a>` : ""}
+        ${S.due.length ? `<a class="btn ghost" href="#/review">🔁 Review ${S.due.length} due</a>` : ""}
+      </div>
+      <p class="muted" style="font-size:14px;margin:10px 0 0">Today: ${todayDone}/${S.c.pace} lessons ${todayDone >= S.c.pace ? "🎯 goal reached!" : ""}</p>
+    </div>
+  </div>
+  <div class="grid">
+    <div class="tile"><div class="num">${d}<span class="muted" style="font-size:16px">/${C.total}</span></div><div class="lbl">lessons done</div></div>
+    <div class="tile"><div class="num">🔥 ${S.streak || 0}</div><div class="lbl">day streak</div></div>
+    <div class="tile"><div class="num">${S.due.length}</div><div class="lbl">reviews due</div></div>
+    <div class="tile"><div class="num">${strong}<span class="muted" style="font-size:16px">/${items.length}</span></div><div class="lbl">concepts mastered</div></div>
+    <div class="tile"><div class="num">${notes}</div><div class="lbl">lessons with my notes</div></div>
+  </div>
+  <div class="panel"><h3>Progress by part</h3>${parts}</div>
+  <div class="panel"><h3>Last 4 weeks</h3><div class="heat">${heat}</div>
+    <p class="muted" style="font-size:13px;margin:8px 0 0">Each square = a day; darker = more lessons finished.</p></div>
+  <div class="panel row" style="justify-content:space-between">
+    <div><h3 style="margin:0">Daily pace</h3><div class="muted" style="font-size:14px">≈ ${Math.ceil((C.total - d) / S.c.pace / 7)} weeks to finish</div></div>
+    <div class="row">${[1, 2, 3].map((n) => `<button class="btn ${S.c.pace === n ? "" : "ghost"}" onclick="setPace(${n})">${["", "Light · 1", "Normal · 2", "Intense · 3"][n]}</button>`).join("")}</div>
+  </div>`;
+}
+async function setPace(n) { await send({ t: "pace", pace: n }); render(); toast("Pace updated"); }
+
+function viewPath() {
+  const L = LESSON();
+  let h = `<h1>Your path</h1><p class="muted">${doneCount()} of ${C.total} lessons done · tap a lesson to open it</p>`;
+  C.parts.forEach(([, name], i) => {
+    const [a, b] = partRange(i);
+    h += `<div class="part">${esc(name)}</div>`;
+    for (let n = a; n <= b; n++) {
+      const l = L[n], done = S.c.done[n];
+      const cls = done ? "done" : n === S.c.cur ? "cur" : l ? "" : "soon";
+      h += `<a class="lrow ${cls}" href="#/lesson/${n}"><span class="n">${done ? "✓" : n}</span>
+        <span class="t">${l ? esc(l.title) : "Coming soon"}${S.notes?.[n] ? " ✍️" : ""}</span>
+        <span class="d">${done ? "done " + done : n === S.c.cur ? "next" : l ? "" : "🚧"}</span></a>`;
+    }
+  });
+  return h;
+}
+
+function viewLesson(n) {
+  const L = LESSON()[n];
+  if (!L) return `<div class="panel"><h1>Lesson ${n} is coming soon 🚧</h1><p class="muted">New lessons are added in batches. Meanwhile, review or revise your notes.</p><a class="btn" href="#/path">Back to path</a></div>`;
+  send({ t: "open", n });
+  const done = S.c.done[n];
+  const sec = (id, icon, title, inner) => `<section id="${id}"><h2>${icon} ${title}</h2>${inner}</section>`;
+  const cards = L.cards.map((c) => `<div class="panel card"><h3>${esc(c.title)}</h3><div class="body">${c.html}</div></div>`).join("");
+  const examples = L.examples.map((e) => `<div class="panel card"><h3>${esc(e.title)}</h3><div class="body">${e.html}</div></div>`).join("");
+  const quizzes = L.quizzes.map((q, i) => `<div class="panel quiz" data-key="z:${n}:${i}" data-correct="${q.correct}">
+      <h3>Q${i + 1}. ${esc(q.question)}</h3>${q.code ? `<div class="body">${q.code}</div>` : ""}
+      ${q.options.map((o, j) => `<button class="opt" data-j="${j}">${esc(o)}</button>`).join("")}
+      <div class="why hidden">${esc(q.why || "")}</div></div>`).join("");
+  const iqs = L.iqs.map((_, i) => {
+    const key = iqKey(L, i), c = iqContent(key);
+    return `<div class="panel iq" data-key="${key}"><div class="body">${c.q}</div>
+      <div class="row no-print" style="margin-top:10px"><button class="btn ghost reveal">👀 Show answer</button></div>
+      <div class="ans hidden"><hr style="border:0;border-top:1px solid var(--line)"><div class="body">${c.a}</div>
+        <div class="row no-print grade" style="margin-top:12px"><span class="muted">How did you do?</span>
+        <button class="btn ok" data-ok="1">✅ Knew it</button><button class="btn bad" data-ok="0">🔁 Not yet</button></div></div></div>`;
+  }).join("");
+  const pr = L.practice ? `<div class="panel"><h3>${esc(L.practice.title)}</h3><div class="body">${L.practice.task}</div>
+      <div class="row no-print" style="margin-top:10px"><button class="btn ghost tog" data-t="hint">💡 Hint</button><button class="btn ghost tog" data-t="sol">✅ Solution</button></div>
+      <div class="hint hidden why">${L.practice.hint || ""}</div><div class="sol hidden body">${L.practice.solution}</div></div>` : "";
+  const prev = n > 1 ? `<a class="btn ghost" href="#/lesson/${n - 1}">← ${n - 1}</a>` : "<span></span>";
+  return `
+  <div class="muted" style="font-size:14px">Lesson ${n}/${C.total} · ${esc(partOf(n))} ${done ? `· <span class="pill">✓ completed ${done}</span>` : ""}</div>
+  <h1>${esc(L.title)}</h1>
+  <div class="panel" style="background:var(--go-soft);border-color:transparent">🎯 ${L.goal}</div>
+  <div class="toc no-print"><a href="#theory" onclick="jump(event)">📖 Theory</a><a href="#examples" onclick="jump(event)">💻 Examples</a><a href="#quiz" onclick="jump(event)">✅ Quiz</a><a href="#interview" onclick="jump(event)">🎯 Interview</a>${L.practice ? '<a href="#practice" onclick="jump(event)">🛠 Practice</a>' : ""}<a href="#cheat" onclick="jump(event)">📝 Cheat sheet</a><a href="#mynotes" onclick="jump(event)">✍️ My notes</a></div>
+  ${sec("theory", "📖", "Theory", cards)}
+  ${sec("examples", "💻", "Examples", examples)}
+  ${sec("quiz", "✅", "Quick quiz", quizzes)}
+  ${sec("interview", "🎯", "Interview questions", `<p class="muted">Answer out loud first, like in a real interview. Then reveal and rate yourself; it schedules your reviews.</p>` + iqs)}
+  ${L.practice ? sec("practice", "🛠", "Practice", pr) : ""}
+  ${sec("cheat", "📝", "Cheat sheet", `<div class="panel"><div class="body">${L.cheat}</div></div>`)}
+  ${sec("mynotes", "✍️", "My notes", `<textarea id="note" placeholder="Write what you learned in your own words. Saved automatically.">${esc(S.notes?.[n] || "")}</textarea><div class="muted" id="noteState" style="font-size:13px"></div>`)}
+  <div class="sticky-actions no-print">${prev}
+    ${done ? `<button class="btn ghost" onclick="uncomplete(${n})">Undo complete</button>` : `<button class="btn ok" onclick="complete(${n})">✓ Mark lesson complete</button>`}
+    <a class="btn ghost" href="#/lesson/${n + 1}">${n + 1} →</a></div>`;
+}
+function jump(e) { e.preventDefault(); document.getElementById(e.target.getAttribute("href").slice(1))?.scrollIntoView({ behavior: "smooth" }); }
+async function complete(n) { await send({ t: "complete", n }); toast("🏁 Lesson complete! Added to your reviews"); render(); }
+async function uncomplete(n) { await send({ t: "uncomplete", n }); render(); }
+
+function bindLesson(n, review) {
+  document.querySelectorAll(".quiz").forEach((box) => {
+    box.querySelectorAll(".opt").forEach((b) => b.onclick = async () => {
+      if (box.dataset.answered) return;
+      box.dataset.answered = 1;
+      const ok = Number(b.dataset.j) === Number(box.dataset.correct);
+      box.querySelectorAll(".opt").forEach((o) => { if (Number(o.dataset.j) === Number(box.dataset.correct)) o.classList.add("right"); });
+      if (!ok) b.classList.add("wrong");
+      box.querySelector(".why").classList.remove("hidden");
+      await send({ t: "grade", key: box.dataset.key, ok, review: !!review });
+      if (review) review(ok);
+    });
+  });
+  document.querySelectorAll(".iq").forEach((box) => {
+    box.querySelector(".reveal").onclick = (e) => { box.querySelector(".ans").classList.remove("hidden"); e.target.remove(); };
+    box.querySelectorAll(".grade .btn").forEach((b) => b.onclick = async () => {
+      const ok = b.dataset.ok === "1";
+      box.querySelector(".grade").innerHTML = `<span class="pill">${ok ? "✅ Knew it" : "🔁 Will come back soon"}</span>`;
+      await send({ t: "grade", key: box.dataset.key, ok, review: !!review });
+      if (review) review(ok);
+    });
+  });
+  document.querySelectorAll(".tog").forEach((b) => b.onclick = () => b.closest(".panel").querySelector("." + b.dataset.t).classList.toggle("hidden"));
+  const note = document.getElementById("note");
+  if (note) {
+    let timer;
+    note.oninput = () => {
+      document.getElementById("noteState").textContent = "Saving…";
+      clearTimeout(timer);
+      timer = setTimeout(async () => { await send({ t: "note", n, text: note.value }); document.getElementById("noteState").textContent = "Saved ✓"; }, 700);
+    };
+  }
+}
+
+function viewNotes() {
+  const L = LESSON();
+  const avail = C.lessons;
+  return `<h1>Notes</h1><p class="muted">Every cheat sheet plus your own notes, in one place for quick revision. Use Print to save a PDF.</p>
+  <div class="row no-print" style="margin-bottom:10px"><input type="search" id="nf" placeholder="Filter notes… (e.g. slice, defer, map)" style="flex:1 1 100%">
+    <label class="row muted" style="font-size:14px"><input type="checkbox" id="onlyDone"> completed only</label>
+    <button class="btn ghost" onclick="print()">🖨 Print / PDF</button></div>
+  <div id="notesList">${avail.map((l) => `<div class="panel note-item" data-n="${l.n}" data-text="${esc((l.title + " " + plainText(l.cheat) + " " + (S.notes?.[l.n] || "")).toLowerCase())}">
+      <div class="row" style="justify-content:space-between"><h3 style="margin:0">${l.n}. ${esc(l.title)}</h3>
+        <span>${S.c.done[l.n] ? '<span class="pill">✓ done</span>' : ""} <a href="#/lesson/${l.n}" class="no-print" style="font-size:14px">open →</a></span></div>
+      <div class="body" style="margin-top:8px">${l.cheat}</div>
+      ${S.notes?.[l.n] ? `<div class="why" style="white-space:pre-wrap"><b>✍️ My notes</b>\n${esc(S.notes[l.n])}</div>` : ""}</div>`).join("")}</div>`;
+}
+function bindNotes() {
+  const f = document.getElementById("nf"), only = document.getElementById("onlyDone");
+  const apply = () => document.querySelectorAll(".note-item").forEach((el) => {
+    const show = el.dataset.text.includes(f.value.toLowerCase()) && (!only.checked || S.c.done[el.dataset.n]);
+    el.classList.toggle("hidden", !show);
+  });
+  f.oninput = apply; only.onchange = apply;
+}
+
+let RQ = null;
+function viewReview() {
+  if (!RQ) {
+    RQ = [...S.due].sort(() => Math.random() - 0.5).slice(0, 15);
+    RQ.total = RQ.length;
+  }
+  if (!RQ.total) {
+    const next = Object.values(S.srs).map(([, d]) => d).sort()[0];
+    return `<h1>Review</h1><div class="panel">${Object.keys(S.srs).length ? `🎉 Nothing due right now. Next review: <b>${next}</b>.` : "Reviews start after you complete your first lesson."}</div>
+      <a class="btn" href="#/lesson/${Math.min(S.c.cur, C.total)}">Continue learning</a>`;
+  }
+  const key = RQ[0];
+  if (!key) { const t = RQ.total; RQ = null; return `<h1>Review done ✅</h1><div class="panel">You reviewed ${t} item(s). Wrong ones come back tomorrow; right ones later and later.</div><a class="btn" href="#/home">Home</a>`; }
+  const pos = `<p class="muted">Item ${RQ.total - RQ.length + 1} of ${RQ.total}</p>${bar(pct(RQ.total - RQ.length, RQ.total))}`;
+  if (key.startsWith("z:")) {
+    const [, n, i] = key.split(":");
+    const q = LESSON()[n]?.quizzes[i];
+    if (!q) { RQ.shift(); return viewReview(); }
+    return `<h1>Review</h1>${pos}<div class="panel quiz" data-key="${key}" data-correct="${q.correct}">
+      <div class="muted" style="font-size:13px">Lesson ${n} · quiz</div><h3>${esc(q.question)}</h3>${q.code ? `<div class="body">${q.code}</div>` : ""}
+      ${q.options.map((o, j) => `<button class="opt" data-j="${j}">${esc(o)}</button>`).join("")}<div class="why hidden">${esc(q.why || "")}</div></div>
+      <div class="row hidden" id="nextRow"><button class="btn" onclick="nextReview()">Next →</button></div>`;
+  }
+  const c = iqContent(key);
+  if (!c) { RQ.shift(); return viewReview(); }
+  return `<h1>Review</h1>${pos}<div class="panel iq" data-key="${key}"><div class="body">${c.q}</div>
+    <div class="row" style="margin-top:10px"><button class="btn ghost reveal">👀 Show answer</button></div>
+    <div class="ans hidden"><hr style="border:0;border-top:1px solid var(--line)"><div class="body">${c.a}</div>
+    <div class="row grade" style="margin-top:12px"><span class="muted">How did you do?</span><button class="btn ok" data-ok="1">✅ Knew it</button><button class="btn bad" data-ok="0">🔁 Not yet</button></div></div></div>
+    <div class="row hidden" id="nextRow"><button class="btn" onclick="nextReview()">Next →</button></div>`;
+}
+function nextReview() { RQ.shift(); render(); window.scrollTo(0, 0); }
+
+function viewSearch() {
+  return `<h1>Search</h1><input type="search" id="sq" placeholder="worker pool, nil interface, defer, rate limiter…" autofocus>
+  <div id="sr" style="margin-top:12px"></div>`;
+}
+function bindSearch() {
+  const box = document.getElementById("sq"), out = document.getElementById("sr");
+  const run = () => {
+    const words = box.value.toLowerCase().split(/\s+/).filter(Boolean);
+    if (!words.length) { out.innerHTML = '<p class="muted">Search lessons and 235 interview questions.</p>'; return; }
+    const ls = C.lessons.filter((l) => { const t = (l.title + " " + l.cards.map((c) => c.title + " " + plainText(c.html)).join(" ")).toLowerCase(); return words.every((w) => t.includes(w)); }).slice(0, 6);
+    const qs = C.bank.filter((q) => words.every((w) => q.s.includes(w) || q.a.toLowerCase().includes(w)))
+      .sort((a, b) => words.every((w) => b.s.includes(w)) - words.every((w) => a.s.includes(w))).slice(0, 15);
+    out.innerHTML = (ls.length ? `<h2>Lessons</h2>` + ls.map((l) => `<a class="lrow" href="#/lesson/${l.n}"><span class="n">${l.n}</span><span class="t">${esc(l.title)}</span></a>`).join("") : "") +
+      (qs.length ? `<h2>Interview questions</h2>` + qs.map((q) => `<div class="panel iq" data-key="${q.id}"><div class="muted" style="font-size:13px">${q.lv}</div><b>${esc(q.ti)}</b>
+        <div class="row" style="margin-top:8px"><button class="btn ghost reveal">Open</button></div><div class="ans hidden"><div class="body">${q.q}</div><hr style="border:0;border-top:1px solid var(--line)"><div class="body">${q.a}</div>${q.t ? `<h3>🎯 Interview angle</h3><div class="body">${q.t}</div>` : ""}</div></div>`).join("") : "") ||
+      `<p class="muted">No results.</p>`;
+    out.querySelectorAll(".reveal").forEach((b) => b.onclick = () => { b.closest(".iq").querySelector(".ans").classList.remove("hidden"); b.remove(); highlight(out); });
+  };
+  box.oninput = run; run();
+}
+
+// ---------- router ----------
+function render() {
+  const [, route = "home", arg] = location.hash.split("/");
+  document.querySelectorAll("#nav a").forEach((a) => a.classList.toggle("on", a.dataset.r === route || (route === "lesson" && a.dataset.r === "path")));
+  if (route !== "review") RQ = null;
+  let html;
+  switch (route) {
+    case "path": html = viewPath(); break;
+    case "lesson": html = viewLesson(Number(arg)); break;
+    case "notes": html = viewNotes(); break;
+    case "review": html = viewReview(); break;
+    case "search": html = viewSearch(); break;
+    default: html = viewHome();
+  }
+  $app.innerHTML = html.replace(/<\/pre>\n+/g, "</pre>");
+  highlight($app);
+  if (route === "lesson") bindLesson(Number(arg));
+  if (route === "notes") bindNotes();
+  if (route === "search") bindSearch();
+  if (route === "review") bindLesson(0, () => document.getElementById("nextRow")?.classList.remove("hidden"));
+}
+window.addEventListener("hashchange", () => { render(); window.scrollTo(0, 0); });
+
+(async function start() {
+  if (!U || !K) {
+    $app.innerHTML = `<div class="panel err"><h1>🔒 Private study site</h1><p>Open it from your bot: send <b>/web</b> to @goInterviewPrepBot and tap the link.</p></div>`;
+    return;
+  }
+  try {
+    [C, S] = await Promise.all([fetch("/api/course").then((r) => r.json()), api("/api/state")]);
+    render();
+  } catch (e) {
+    $app.innerHTML = `<div class="panel err"><h1>Couldn't load</h1><p class="muted">${esc(e.message)}</p><p>Get a fresh link with <b>/web</b> in the bot.</p></div>`;
+  }
+})();
+</script>
+</body>
+</html>
