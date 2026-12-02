@@ -71,6 +71,15 @@ input[type=search]{width:100%;padding:12px 14px;border-radius:12px;border:1px so
 .heat i{aspect-ratio:1;border-radius:4px;background:var(--line)}
 .heat i.l1{background:#9be0f0}.heat i.l2{background:#38c0e0}.heat i.l3{background:var(--go-ink)}
 .ring{width:120px;height:120px}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}
+.chip{border:1px solid var(--line);background:var(--panel);color:var(--muted);border-radius:99px;padding:6px 12px;font:inherit;font-size:14px;font-weight:600;cursor:pointer}
+.chip.on{background:var(--go);border-color:var(--go);color:#fff}
+.qhead{display:flex;gap:10px;align-items:flex-start;cursor:pointer}
+.qhead .t{flex:1;font-weight:600}
+.tier{font-size:12px;font-weight:800;white-space:nowrap;padding:2px 8px;border-radius:99px}
+.tier.t1{background:#ffe8e0;color:#b4380b}.tier.t2{background:#fff3cd;color:#8a6100}.tier.t3{background:var(--line);color:var(--muted)}
+@media (prefers-color-scheme:dark){.tier.t1{background:#4a1d0f;color:#ffb199}.tier.t2{background:#3d3208;color:#f3d36b}}
+select{max-width:100%;padding:8px 10px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:inherit;font:inherit}
 .toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-weight:600;opacity:0;transition:.25s;pointer-events:none}
 .toast.on{opacity:1}
 .err{padding:40px 20px;text-align:center}
@@ -84,6 +93,7 @@ input[type=search]{width:100%;padding:12px 14px;border-radius:12px;border:1px so
   <nav id="nav">
     <a href="#/home" data-r="home">Home</a>
     <a href="#/path" data-r="path">Path</a>
+    <a href="#/questions" data-r="questions">Questions</a>
     <a href="#/notes" data-r="notes">Notes</a>
     <a href="#/review" data-r="review">Review</a>
     <a href="#/search" data-r="search">Search</a>
@@ -198,6 +208,7 @@ function viewHome() {
     <div class="tile"><div class="num">${S.due.length}</div><div class="lbl">reviews due</div></div>
     <div class="tile"><div class="num">${strong}<span class="muted" style="font-size:16px">/${items.length}</span></div><div class="lbl">concepts mastered</div></div>
     <div class="tile"><div class="num">${notes}</div><div class="lbl">lessons with my notes</div></div>
+    <a class="tile" href="#/questions" style="text-decoration:none;color:inherit"><div class="num">${C.bank.filter((q) => q.tier === 1 && S.known[q.id]).length}<span class="muted" style="font-size:16px">/${C.bank.filter((q) => q.tier === 1).length}</span></div><div class="lbl">🔥 most-asked Qs known →</div></a>
   </div>
   <div class="panel"><h3>Progress by part</h3>${parts}</div>
   <div class="panel"><h3>Last 4 weeks</h3><div class="heat">${heat}</div>
@@ -380,6 +391,88 @@ function bindSearch() {
   box.oninput = run; run();
 }
 
+
+// ---------- all interview questions ----------
+const QF = { tier: "all", m: "all", status: "all", q: "" };
+const TIER = { 1: "🔥 Most asked", 2: "⭐ Important", 3: "💡 Good to know" };
+function qTitle(q) {
+  const full = plainText(q.q).split("\n").map((l) => l.trim()).find(Boolean) || q.ti;
+  if (/^What does this print\?|^What happens/.test(full)) {
+    const n = q.id.split("-")[1];
+    return `${full} (snippet #${n})`;
+  }
+  return full;
+}
+function qStatus(id) { return S.known[id] ? "known" : S.revise[id] ? "revise" : "new"; }
+function viewQuestions() {
+  const count = (t) => C.bank.filter((q) => q.tier === t).length;
+  const known = C.bank.filter((q) => S.known[q.id]).length;
+  const hotKnown = C.bank.filter((q) => q.tier === 1 && S.known[q.id]).length;
+  const chip = (group, val, label) => `<button class="chip ${String(QF[group]) === String(val) ? "on" : ""}" data-g="${group}" data-v="${val}">${label}</button>`;
+  return `<h1>Interview questions</h1>
+  <p class="muted">All ${C.bank.length} questions, ranked by how often they come up in Go interviews. Open one, answer out loud, then rate yourself; ratings feed your reviews.</p>
+  <div class="grid">
+    <div class="tile"><div class="num">${hotKnown}<span class="muted" style="font-size:16px">/${count(1)}</span></div><div class="lbl">🔥 most-asked known</div></div>
+    <div class="tile"><div class="num">${known}<span class="muted" style="font-size:16px">/${C.bank.length}</span></div><div class="lbl">✅ known overall</div></div>
+    <div class="tile"><div class="num">${C.bank.filter((q) => S.revise[q.id]).length}</div><div class="lbl">🔁 to revise</div></div>
+  </div>
+  <div class="panel">
+    <div class="chips">${chip("tier", "all", "All")}${chip("tier", 1, `🔥 Most asked · ${count(1)}`)}${chip("tier", 2, `⭐ Important · ${count(2)}`)}${chip("tier", 3, `💡 Good to know · ${count(3)}`)}</div>
+    <div class="chips">${chip("status", "all", "Any status")}${chip("status", "new", "Not practiced")}${chip("status", "revise", "🔁 To revise")}${chip("status", "known", "✅ Known")}</div>
+    <div class="row"><select id="qm"><option value="all">All topics</option>${C.modules.map((m) => `<option value="${m.n}" ${String(QF.m) === String(m.n) ? "selected" : ""}>${m.n}. ${esc(m.title)}</option>`).join("")}</select>
+    <input type="search" id="qq" placeholder="Filter: channel, defer, rate limiter…" value="${esc(QF.q)}" style="flex:1;min-width:180px"></div>
+  </div>
+  <div id="qlist"></div>`;
+}
+function renderQList() {
+  const words = QF.q.toLowerCase().split(/\s+/).filter(Boolean);
+  const list = C.bank.filter((q) =>
+    (QF.tier === "all" || q.tier === Number(QF.tier)) &&
+    (QF.m === "all" || q.m === Number(QF.m)) &&
+    (QF.status === "all" || qStatus(q.id) === QF.status) &&
+    words.every((w) => q.s.includes(w) || q.a.toLowerCase().includes(w)))
+    .sort((a, b) => a.tier - b.tier || a.m - b.m || Number(a.id.split("-")[1]) - Number(b.id.split("-")[1]));
+  const out = document.getElementById("qlist");
+  if (!list.length) { out.innerHTML = `<p class="muted">No questions match these filters.</p>`; return; }
+  let html = `<p class="muted">${list.length} question(s)</p>`, cur = 0;
+  for (const q of list) {
+    if (q.tier !== cur) { cur = q.tier; html += `<div class="part">${TIER[cur]}</div>`; }
+    const st = qStatus(q.id);
+    html += `<div class="panel qitem" data-id="${q.id}" style="padding:12px 16px">
+      <div class="qhead"><span class="tier t${q.tier}">${TIER[q.tier].split(" ")[0]}</span>
+        <span class="t">${esc(qTitle(q))}<div class="muted" style="font-size:12px;font-weight:400">${esc(C.modules.find((m) => m.n === q.m).title)} · ${q.lv}</div></span>
+        <span>${st === "known" ? "✅" : st === "revise" ? "🔁" : ""}</span></div>
+      <div class="qbody"></div></div>`;
+  }
+  out.innerHTML = html;
+  out.querySelectorAll(".qitem .qhead").forEach((h) => h.onclick = () => {
+    const box = h.closest(".qitem"), body = box.querySelector(".qbody");
+    if (body.innerHTML) { body.innerHTML = ""; return; }
+    const q = C.bank.find((x) => x.id === box.dataset.id);
+    body.innerHTML = `<div class="iq" data-key="${q.id}"><div class="body" style="margin-top:10px">${q.q.replace(/<\/pre>\n+/g, "</pre>")}</div>
+      <div class="row" style="margin-top:10px"><button class="btn ghost reveal">👀 Show answer</button></div>
+      <div class="ans hidden"><hr style="border:0;border-top:1px solid var(--line)"><div class="body">${q.a.replace(/<\/pre>\n+/g, "</pre>")}</div>
+      ${q.t ? `<h3 style="margin-top:14px">🎯 Interview angle</h3><div class="body">${q.t}</div>` : ""}
+      <div class="row grade" style="margin-top:12px"><span class="muted">How did you do?</span><button class="btn ok" data-ok="1">✅ Knew it</button><button class="btn bad" data-ok="0">🔁 Not yet</button></div></div></div>`;
+    highlight(body);
+    const iq = body.querySelector(".iq");
+    iq.querySelector(".reveal").onclick = (e) => { iq.querySelector(".ans").classList.remove("hidden"); e.target.remove(); };
+    iq.querySelectorAll(".grade .btn").forEach((b) => b.onclick = async () => {
+      const ok = b.dataset.ok === "1";
+      iq.querySelector(".grade").innerHTML = `<span class="pill">${ok ? "✅ Marked as known" : "🔁 Added to revision"}</span>`;
+      await send({ t: "grade", key: q.id, ok });
+      box.querySelector(".qhead span:last-child").textContent = ok ? "✅" : "🔁";
+    });
+  });
+}
+function bindQuestions() {
+  document.querySelectorAll(".chip").forEach((c) => c.onclick = () => { QF[c.dataset.g] = c.dataset.v; render(); });
+  document.getElementById("qm").onchange = (e) => { QF.m = e.target.value; renderQList(); };
+  const qq = document.getElementById("qq");
+  qq.oninput = () => { QF.q = qq.value; renderQList(); };
+  renderQList();
+}
+
 // ---------- router ----------
 function render() {
   const [, route = "home", arg] = location.hash.split("/");
@@ -392,6 +485,7 @@ function render() {
     case "notes": html = viewNotes(); break;
     case "review": html = viewReview(); break;
     case "search": html = viewSearch(); break;
+    case "questions": html = viewQuestions(); break;
     default: html = viewHome();
   }
   $app.innerHTML = html.replace(/<\/pre>\n+/g, "</pre>");
@@ -399,6 +493,7 @@ function render() {
   if (route === "lesson") bindLesson(Number(arg));
   if (route === "notes") bindNotes();
   if (route === "search") bindSearch();
+  if (route === "questions") bindQuestions();
   if (route === "review") bindLesson(0, () => document.getElementById("nextRow")?.classList.remove("hidden"));
 }
 window.addEventListener("hashchange", () => { render(); window.scrollTo(0, 0); });

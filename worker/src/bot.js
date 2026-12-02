@@ -7,6 +7,7 @@
 import BANK from "./bank.json" with { type: "json" };
 import COURSE from "./course.json" with { type: "json" };
 import SEED from "./seed.json" with { type: "json" };
+import IMPORTANCE from "./importance.json" with { type: "json" };
 
 // ---------- content ----------
 
@@ -15,6 +16,10 @@ export const MODULES = BANK.modules;
 export const LESSONS = COURSE.lessons;
 export const TOTAL_LESSONS = 60;
 const BY_ID = Object.fromEntries(QUESTIONS.map((q) => [q.id, q]));
+const HOT = new Set(IMPORTANCE.hot), LOW = new Set(IMPORTANCE.low);
+// tier: 1 = most asked 🔥, 2 = important ⭐, 3 = good to know 💡
+export const tierOf = (id) => (HOT.has(id) ? 1 : LOW.has(id) ? 3 : 2);
+export const TIER_LABEL = { 1: "🔥 Most asked", 2: "⭐ Important", 3: "💡 Good to know" };
 const MOD = Object.fromEntries(MODULES.map((m) => [m.n, m]));
 const LESSON = Object.fromEntries(LESSONS.map((l) => [l.n, l]));
 const LEVEL = { basic: "🟢 Basic", intermediate: "🟡 Intermediate", advanced: "🔴 Advanced" };
@@ -27,7 +32,7 @@ const pad = (n) => String(n).padStart(2, "0");
 const bar = (n, total, w = 10) => { const f = total ? Math.floor((n * w) / total) : 0; return "█".repeat(f) + "░".repeat(w - f); };
 
 export function bankQuestionHTML(q) {
-  return `${LEVEL[q.lv] || q.lv} · <i>M${q.m} ${esc(MOD[q.m].title)}</i>\n\n${q.q}`;
+  return `${TIER_LABEL[tierOf(q.id)]} · ${LEVEL[q.lv] || q.lv} · <i>M${q.m} ${esc(MOD[q.m].title)}</i>\n\n${q.q}`;
 }
 const bankAnswerHTML = (q) => "\n\n━━━━━━━━━━\n<b>✅ Answer</b>\n" + q.a + (q.t ? "\n\n<b>🎯 Interview angle</b>\n" + q.t : "");
 
@@ -500,8 +505,10 @@ export class Bot {
 
   // ---------- drill (bank questions) ----------
   cmdDrill(u) {
+    // Most-asked questions first, then important, then the rest.
     const unseen = QUESTIONS.filter((q) => !(q.id in u.seen));
-    const pool = unseen.length ? unseen : QUESTIONS;
+    const best = Math.min(...unseen.map((q) => tierOf(q.id)));
+    const pool = unseen.length ? unseen.filter((q) => tierOf(q.id) === best) : QUESTIONS;
     const q = pool[Math.floor(Math.random() * pool.length)];
     u.seen[q.id] = this.today(); this.store.touch(u);
     return this.send(u.chat_id, `🎯 <b>Drill</b>\n\n${bankQuestionHTML(q)}`,

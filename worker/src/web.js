@@ -1,5 +1,5 @@
 // JSON API for the study website (/app). Shares progress (KV) with the Telegram bot.
-import { Bot, LESSONS, QUESTIONS, MODULES, PART, TOTAL_LESSONS, webKey, lessonKeys, addDays } from "./bot.js";
+import { Bot, LESSONS, QUESTIONS, MODULES, PART, TOTAL_LESSONS, webKey, lessonKeys, addDays, tierOf } from "./bot.js";
 import APP_HTML from "./app-html.js";
 
 const NO_TG = { call: async () => ({}), send: async () => {}, edit: async () => {}, markup: async () => {} };
@@ -12,7 +12,7 @@ function courseBody() {
     parts: PART,
     lessons: LESSONS,
     modules: MODULES.map((m) => ({ n: m.n, title: m.title })),
-    bank: QUESTIONS.map((q) => ({ id: q.id, m: q.m, lv: q.lv, q: q.q, a: q.a, t: q.t, ti: q.ti, s: q.s })),
+    bank: QUESTIONS.map((q) => ({ id: q.id, m: q.m, lv: q.lv, q: q.q, a: q.a, t: q.t, ti: q.ti, s: q.s, tier: tierOf(q.id) })),
   });
   return courseJSON;
 }
@@ -27,7 +27,7 @@ async function auth(url, env) {
 function publicState(bot, u) {
   return {
     name: u.name, streak: u.streak, hour: u.hour, minute: u.minute,
-    c: u.c, srs: u.srs, notes: u.notes || {}, today: bot.today(), due: bot.dueKeys(u),
+    c: u.c, srs: u.srs, notes: u.notes || {}, known: u.known || {}, revise: u.revise || {}, today: bot.today(), due: bot.dueKeys(u),
   };
 }
 
@@ -68,6 +68,10 @@ export async function handleWeb(request, env, url) {
         const key = String(ev.key || "");
         if (!key) return Response.json({ error: "missing key" }, { status: 400 });
         bot.activity(u);
+        if (/^m\d+-\d+$/.test(key)) { // bank question: track known / revise too
+          u.seen[key] ||= bot.today();
+          if (ev.ok) { u.known[key] = true; delete u.revise[key]; } else { u.revise[key] = true; delete u.known[key]; }
+        }
         if (u.srs[key] || ev.review) bot.grade(u, key, Boolean(ev.ok));
         else if (!ev.ok) u.srs[key] = [0, addDays(bot.today(), 1)]; // missed while learning: review tomorrow
         bot.store.touch(u);
